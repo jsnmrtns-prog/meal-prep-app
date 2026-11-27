@@ -698,6 +698,13 @@ ul.flags[data-testid="recipe-flags"] { margin: 0 0 16px; padding: 12px 14px; bor
 .shop-row__sub { font-size: 13px; color: var(--text-2); }
 .shop-row__buy { font-weight: 600; text-align: right; font-size: 15px; }
 .shop-row--done .shop-row__name, .shop-row--done .shop-row__buy { text-decoration: line-through; color: var(--text-2); }
+.extras-row { display: flex; align-items: center; border-top: 0.5px solid var(--separator); }
+.card > .extras-row:first-child { border-top: none; }
+.extras-row .shop-row { flex: 1; border-top: none; }
+.extras-row .small-button { margin-right: 12px; }
+.extras-add { display: flex; gap: 8px; align-items: center; padding: 10px 12px 10px 16px; border-top: 0.5px solid var(--separator); }
+.card > .extras-add:first-child { border-top: none; }
+.extras-add__input { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 9px 12px; border-radius: 10px; border: 0.5px solid var(--separator); background: var(--bg); color: var(--text); }
 .empty-state { padding: 8px 0; }
 .toast { position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%); background: rgba(30,30,30,0.92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 15px; z-index: 100; }
 .add-list { margin: 10px 0 14px; }

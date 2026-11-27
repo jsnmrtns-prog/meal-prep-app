@@ -8,6 +8,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { spawn } from "node:child_process";
 
 const root = new URL("..", import.meta.url).pathname;
 const rawDir = join(root, "data-raw");
@@ -186,13 +187,54 @@ for await (const r of readCsv(join(srDir, "food_calorie_conversion_factor.csv"))
 }
 for (const food of srFoods.values()) foods.push(finishFood(food));
 
+// ---- Branded Foods: only the picked products (foods USDA has no generic record of) ----
+const br = sources.branded;
+let brandedCount = 0;
+if (br) {
+  const picks = new Map(br.pick.map((p) => [p.fdcId, p]));
+  const unzip = spawn("unzip", ["-p", join(rawDir, br.file), br.entry]);
+  const lines = createInterface({ input: unzip.stdout, crlfDelay: Infinity });
+  const frac = (t) => {
+    const m = /^\s*(\d+)\s*\/\s*(\d+)|^\s*(\d+(?:\.\d+)?)/.exec(t);
+    return m ? (m[1] ? Number(m[1]) / Number(m[2]) : Number(m[3])) : null;
+  };
+  for await (const raw of lines) {
+    const m = /^\{"foodClass":"Branded".*?"fdcId":(\d+),/.exec(raw) ?? /"fdcId":(\d+),"dataType":"Branded"/.exec(raw);
+    const id = m ? Number(m[1]) : NaN;
+    if (!picks.has(id)) continue;
+    const f = JSON.parse(raw.replace(/,\s*$/, ""));
+    if (f.fdcId !== id) continue;
+    const byNumber = new Map();
+    for (const fn of f.foodNutrients ?? []) {
+      if (fn.amount === undefined || fn.amount === null) continue;
+      byNumber.set(String(fn.nutrient.number), toNumber(fn.amount));
+    }
+    // The label's serving: "1/4 cup" = 61 g becomes a cup portion; the serving itself is kept too.
+    const portions = [];
+    const grams = toNumber(f.servingSize);
+    if (grams > 0 && /^(?:g|grm)$/i.test(f.servingSizeUnit ?? "")) {
+      const text = f.householdServingFullText ?? "";
+      const amount = frac(text);
+      const unit = parseUnit(text.replace(/^[\d\s./]+/, ""));
+      if (amount && unit) portions.push([amount, unit, text.trim(), grams]);
+      portions.push([1, null, "serving (label)", grams]);
+    }
+    const pick = picks.get(id);
+    foods.push(finishFood({ fdcId: id, dataset: 2, description: pick.description, category: pick.category, byNumber, portions, factors: null }));
+    picks.delete(id);
+    brandedCount++;
+    if (picks.size === 0) { unzip.kill(); break; }
+  }
+  if (picks.size > 0) throw new Error(`Branded products not found: ${[...picks.keys()].join(", ")}`);
+}
+
 // ---- Checks ----
 const ids = new Set();
 for (const f of foods) {
   if (ids.has(f[0])) throw new Error(`Duplicate fdcId ${f[0]}`);
   ids.add(f[0]);
 }
-if (foundationCount < 400 || foods.length - foundationCount < 7700) {
+if (foundationCount < 400 || foods.length - foundationCount - brandedCount < 7700) {
   throw new Error(`Unexpected food counts: foundation ${foundationCount}, SR ${foods.length - foundationCount}`);
 }
 
@@ -201,12 +243,13 @@ const db = {
   schema: 1,
   citation: sources.citation,
   license: sources.license,
-  releases: { foundation: fnd.release, srLegacy: sr.release },
+  releases: { foundation: fnd.release, srLegacy: sr.release, ...(br ? { branded: br.release } : {}) },
   files: {
     foundation: { file: fnd.file, sha256: fnd.sha256 },
     srLegacy: { file: sr.file, sha256: sr.sha256 },
+    ...(br ? { branded: { file: br.file, sha256: br.sha256, picked: br.pick.map((p) => p.fdcId) } } : {}),
   },
-  datasets: ["foundation", "sr_legacy"],
+  datasets: ["foundation", "sr_legacy", "branded"],
   nutrients: NUTRIENTS.map(({ key, unit }) => ({ key, unit })),
   energySources: ENERGY_SOURCES,
   foodFields: ["fdcId", "dataset", "description", "category", "energySource", "values", "portions", "calorieFactors"],

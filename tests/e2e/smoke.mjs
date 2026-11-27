@@ -193,7 +193,7 @@ await check("settings shows engine version and device status", async () => {
 
 await check("settings shows the USDA database and citation", async () => {
   await page.goto(`${url}#/settings`);
-  await page.getByTestId("food-count").getByText("8,217").waitFor();
+  await page.getByTestId("food-count").getByText("8,220").waitFor();
   await page.getByText("U.S. Department of Agriculture, Agricultural Research Service. FoodData Central").waitFor();
 });
 
@@ -586,6 +586,21 @@ await check("shopping list: add recipes at a plan, they combine into one list by
   assert.ok(rows >= 6, `${rows} items`);
   await items.locator(".shop-row input").first().click();
   await items.getByText(/^To buy \(1 of/).waitFor();
+  // Your own extra items: added, ticked, kept after a reload, and in the package.
+  const extras = page.getByTestId("shopping-extras");
+  await extras.getByLabel("Extra item").fill("Protein bars, 2 boxes");
+  await extras.getByRole("button", { name: "Add" }).click();
+  await extras.getByText("Protein bars, 2 boxes").waitFor();
+  await extras.getByLabel("Extra item").fill("Sparkling water");
+  await extras.getByLabel("Extra item").press("Enter");
+  await extras.getByText("Sparkling water").waitFor();
+  await extras.getByRole("checkbox", { name: "Sparkling water" }).click();
+  await extras.locator(".shop-row--done").getByText("Sparkling water").waitFor();
+  await page.reload();
+  await page.getByTestId("shopping-extras").getByText("Protein bars, 2 boxes").waitFor();
+  assert.ok(await page.getByTestId("shopping-extras").getByRole("checkbox", { name: "Sparkling water" }).isChecked());
+  await page.getByTestId("shopping-extras").getByRole("button", { name: "Remove Sparkling water" }).click();
+  await page.getByTestId("shopping-extras").getByText("Sparkling water").waitFor({ state: "detached" });
   await page.screenshot({ path: join(outDir, "shopping.png"), animations: "disabled", fullPage: true });
   await page.goto(`${url}#/home`);
   await page.getByText("2 recipes on your list").waitFor();
@@ -595,6 +610,7 @@ await check("shopping list: add recipes at a plan, they combine into one list by
   await page.getByRole("heading", { level: 1, name: "Recipe Package" }).waitFor();
   const pkg = page.getByTestId("package");
   await pkg.getByTestId("package-list").getByText("Meat & seafood").waitFor();
+  await pkg.getByTestId("package-list").getByText("☐ Protein bars, 2 boxes").waitFor();
   assert.equal(await pkg.getByTestId("package-recipe").count(), 2);
   await pkg.getByTestId("package-recipe").first().getByText("Makes 6 containers", { exact: false }).waitFor();
   assert.ok((await pkg.getByTestId("package-recipe").first().locator(".amt").count()) >= 5, "amounts in the steps");

@@ -7,7 +7,7 @@ const file = JSON.parse(readFileSync(new URL("../../public/data/fooddb.json", im
 const db = new FoodDb(file);
 
 test("database loads both USDA datasets with a traceable version and citation", () => {
-  assert.equal(db.size, 8217);
+  assert.equal(db.size, 8220, "8217 Foundation + SR Legacy foods, plus 3 picked Branded products");
   assert.equal(db.releases.foundation, "2026-10-29");
   assert.equal(db.releases.srLegacy, "2018-04");
   assert.match(db.version, /^F2026-10-29-S2018-04-[0-9a-f]{10}$/);
@@ -100,4 +100,14 @@ test("USDA's weight for the exact unit is used even when other spoon sizes diffe
   // With no cup portion, converting through spoons would mix two densities: refuse.
   const cup = gramsForAmount(garlicPowder, 1, "cup");
   assert.ok(!cup.ok && cup.reason === "ambiguous");
+});
+
+test("the few Branded Foods records are label values, kept as USDA lists them (a missing nutrient stays unknown)", () => {
+  const ranch = db.get(2034751);
+  assert.equal(ranch.dataset, "branded");
+  assert.match(ranch.description, /^Ranch seasoning mix, dry/);
+  assert.deepEqual([ranch.per100g.kcal, ranch.per100g.protein, ranch.per100g.fat, ranch.per100g.carbs], [278, 0, 0, 55.6]);
+  assert.equal(ranch.per100g.fiber, null, "not on the label: unknown, not 0");
+  assert.deepEqual(ranch.portions.find((p) => p.unit === "tsp"), { amount: 0.75, unit: "tsp", label: "3/4 tsp", grams: 1.7999999523162842 });
+  assert.equal(db.get(2632484).portions[0]!.grams, 61, "Ragu Classic Alfredo: 1/4 cup = 61 g");
 });

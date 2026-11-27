@@ -50,6 +50,8 @@ export class RecipeInputError extends Error {
   }
 }
 
+export const datasetName = (d: "foundation" | "sr_legacy" | "branded") => (d === "foundation" ? "Foundation Foods" : d === "branded" ? "Branded Foods" : "SR Legacy");
+
 export function resolveFood(ref: FoodRef, db: FoodDb, substituteFor?: string): ResolvedFood {
   if (ref.kind === "usda") {
     const food = db.get(ref.fdcId);
@@ -58,7 +60,7 @@ export function resolveFood(ref: FoodRef, db: FoodDb, substituteFor?: string): R
       description: food.description,
       per100g: rest,
       trust: substituteFor ? "substitute" : "usda",
-      sourceText: `USDA ${food.dataset === "foundation" ? "Foundation Foods" : "SR Legacy"}, FDC ${food.fdcId}`,
+      sourceText: `USDA ${datasetName(food.dataset)}, FDC ${food.fdcId}`,
       fdcId: food.fdcId,
     };
   }

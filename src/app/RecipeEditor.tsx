@@ -374,7 +374,7 @@ function IngredientForm({ line, steps, engine, settings, takenIds, onChange, onD
       {source === "usda" && (
         <>
           {usdaFood ? (
-            <p className="picked-food" data-testid="picked-food">{usdaFood.description} <span className="cols__muted">· {usdaFood.dataset === "foundation" ? "Foundation" : "SR Legacy"} {usdaFood.fdcId} · {usdaFood.per100g.kcal} kcal, P {usdaFood.per100g.protein} per 100 g</span></p>
+            <p className="picked-food" data-testid="picked-food">{usdaFood.description} <span className="cols__muted">· {usdaFood.dataset === "foundation" ? "Foundation" : usdaFood.dataset === "branded" ? "Branded (label)" : "SR Legacy"} {usdaFood.fdcId} · {usdaFood.per100g.kcal} kcal, P {usdaFood.per100g.protein} per 100 g</span></p>
           ) : (
             <p className="picked-food cols__muted">No USDA food chosen yet.</p>
           )}
@@ -382,7 +382,7 @@ function IngredientForm({ line, steps, engine, settings, takenIds, onChange, onD
           {results.map((f) => (
             <button key={f.fdcId} className="option" onClick={() => pickFood(f)}>
               <span className="option__title option__title--plain">{f.description}</span>
-              <span className="option__meta">{f.per100g.kcal} kcal · P {f.per100g.protein} · C {f.per100g.carbs} · F {f.per100g.fat} per 100 g · {f.dataset === "foundation" ? "Foundation" : "SR Legacy"}</span>
+              <span className="option__meta">{f.per100g.kcal} kcal · P {f.per100g.protein} · C {f.per100g.carbs} · F {f.per100g.fat} per 100 g · {f.dataset === "foundation" ? "Foundation" : f.dataset === "branded" ? "Branded (label)" : "SR Legacy"}</span>
             </button>
           ))}
         </>

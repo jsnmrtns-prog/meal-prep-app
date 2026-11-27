@@ -7,7 +7,8 @@
  */
 import { GRAMS_PER_MASS_UNIT, ML_PER_VOLUME_UNIT, isMassUnit, isVolumeUnit } from "./units.ts";
 
-export type Dataset = "foundation" | "sr_legacy";
+/** "branded": a USDA Branded Foods record (values from the product label), only for foods with no generic record. */
+export type Dataset = "foundation" | "sr_legacy" | "branded";
 
 /** Where a food's calorie value came from. */
 export type EnergySource =
@@ -54,7 +55,7 @@ export interface FoodDbFile {
   schema: number;
   citation: string;
   license: string;
-  releases: { foundation: string; srLegacy: string };
+  releases: { foundation: string; srLegacy: string; branded?: string };
   datasets: string[];
   nutrients: { key: string; unit: string }[];
   energySources: string[];
@@ -82,7 +83,7 @@ export class FoodDbError extends Error {
 export class FoodDb {
   readonly version: string;
   readonly citation: string;
-  readonly releases: { foundation: string; srLegacy: string };
+  readonly releases: { foundation: string; srLegacy: string; branded?: string };
   private readonly byId = new Map<number, Food>();
   private readonly searchIndex: { food: Food; words: string[] }[] = [];
 
@@ -103,7 +104,7 @@ export class FoodDb {
       const energyNumber = energyIdx >= 0 ? file.energySources[energyIdx] : undefined;
       const food: Food = {
         fdcId,
-        dataset: datasetIdx === 0 ? "foundation" : "sr_legacy",
+        dataset: datasetIdx === 0 ? "foundation" : datasetIdx === 2 ? "branded" : "sr_legacy",
         description,
         category: file.categories[categoryIdx] ?? "Uncategorized",
         energySource: energyNumber ? (ENERGY_BY_NUMBER[energyNumber] ?? null) : null,
@@ -156,6 +157,7 @@ export class FoodDb {
       if (!matchedAll) continue;
       if (food.usableForMacros) score += 3;
       if (food.dataset === "foundation") score += 1;
+      if (food.dataset === "branded") score -= 2;
       if (w.includes("raw")) score += 1;
       score -= w.length * 0.05;
       scored.push({ food, score });

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  FoodDb, YieldDb, applyPreferences, buildShoppingList, calculateRecipe, combineRecipes, cookingSteps, defaultSettings, fitSauceToSteps,
+  FoodDb, YieldDb, applyPreferences, auditRecipe, buildShoppingList, portionRecipe, specifiedName, calculateRecipe, combineRecipes, cookingSteps, defaultSettings, fitSauceToSteps,
   guessRole, guessState, linkSteps, optimizeRecipe, parseRecipeText, quantityFor, recipeFromImport, suggestFoods, wantFor,
   type FoodDbFile, type Recipe, type YieldsFile,
 } from "../../src/engine/index.ts";
@@ -193,4 +193,72 @@ test("2nd audit: shopping has no bacon grease, buys whole limes, peppers, cloves
   assert.equal(each(/kidney/), "2 can");
   const thighs = item(/thighs/)!;
   assert.ok(thighs.buy.kind === "by_weight" && thighs.buy.grams >= thighs.purchaseGrams && Math.abs((thighs.buy.grams / 453.59237) * 4 - Math.round((thighs.buy.grams / 453.59237) * 4)) < 1e-6, "a whole number of ¼ lb");
+});
+
+// ---- Third outside audit (2026-11-27) ----
+
+test("3rd audit: ranch seasoning and jarred alfredo use their own USDA Branded label records, not taco mix or cheese sauce", () => {
+  const desc = (n: string) => suggestFoods(n, db, 1)[0]!.description;
+  assert.match(desc("ranch seasoning"), /^Ranch seasoning mix, dry/);
+  assert.match(desc("1 packet dry ranch mix".replace(/^1 packet /, "")), /^Ranch seasoning mix, dry/);
+  assert.match(desc("alfredo sauce"), /^Alfredo sauce, jarred \(Ragu Classic/);
+  assert.match(desc("light alfredo sauce"), /^Alfredo sauce, light, jarred/);
+  assert.match(desc("taco seasoning"), /^Seasoning mix, dry, taco/, "taco seasoning is still taco seasoning");
+  assert.doesNotMatch(desc("ranch dressing"), /mix/i, "ranch dressing isn't the dry mix");
+});
+
+test("3rd audit: the name carries the fat percentage the nutrition uses", () => {
+  assert.equal(specifiedName("lean ground beef", "Beef, ground, 97% lean meat / 3% fat, raw"), "97% lean ground beef");
+  assert.equal(specifiedName("ground beef", "Beef, ground, 93% lean meat / 7% fat, raw"), "93% lean ground beef");
+  assert.equal(specifiedName("96% lean ground beef", "Beef, ground, 97% lean meat / 3% fat, raw"), "96% lean ground beef", "the recipe's own number stays");
+  assert.equal(specifiedName("chicken breast", "Chicken, broilers or fryers, breast, meat only, raw"), "chicken breast");
+});
+
+const BOWL2 = `Spiced Beef Bowls
+Serves 6
+Ingredients
+1500 g lean ground beef
+2 cans kidney beans drained and rinsed well
+1/2 cup tamari
+2 tsp sesame oil
+1 1/2 cups uncooked rice
+Instructions
+1. Cook rice according to the package.
+2. Add in ground beef. Use a hard sided spatula to break up beef into small pieces. Once no pink remains, season with salt and cracked pepper.
+3. While beef is cooking, make the sauce. Whisk the tamari and sesame oil.
+4. Add kidney beans to the beef. Season with salt and cracked pepper. Pour in the sauce.
+5. Divide rice into bowls and top with beef.`;
+
+test("3rd audit: the beef's temperature goes in the beef step, not 'while beef is cooking, make the sauce'; salt and pepper used twice share one amount", () => {
+  const recipe = importText(BOWL2);
+  const steps = cookingSteps(recipe, 6);
+  const show = steps.map((s) => s.parts.map((p) => (p.kind === "text" ? p.text : `[${recipe.lines.find((l) => l.id === p.lineId)!.name}${p.share ? ` ${p.share.at}/${p.share.of}` : ""}]`)).join(""));
+  assert.match(show[1]!, /Once no pink remains, season with salt\[salt 1\/2\] and cracked pepper\[cracked black pepper 1\/2\]\. It's done when a thermometer reads 160°F/);
+  assert.doesNotMatch(show[2]!, /160°F/);
+  assert.match(show[3]!, /Season with salt\[salt 2\/2\] and cracked pepper\[cracked black pepper 2\/2\]\./);
+});
+
+test("3rd audit: when rounding makes a little more sauce than the step says, the step says how much each serving really gets", () => {
+  const ranch = fitSauceToSteps(applyPreferences(importText(RANCH_BOWL), settings.profile.preferences).recipe, db).recipe;
+  const r = optimizeRecipe(ranch, settings.presets.find((p) => p.id === "higher-850")!, db, { bounds: settings.bounds });
+  const plan = r.ok ? r.plan : r.options[0]!.plan;
+  const grams = new Map(plan.calc.lines.map((l) => [l.lineId, l.grams]));
+  const made = plan.recipe.lines.filter((l) => l.group === "Creamy Herb Ranch").reduce((s, l) => s + grams.get(l.id)!, 0);
+  const text = cookingSteps(plan.recipe, 6, grams).map((s) => s.parts.map((p) => (p.kind === "text" ? p.text : "")).join("")).join(" ");
+  const each = made / 6;
+  if (Math.abs(each - 40) > 1.2) assert.match(text, new RegExp(`per serving \\(the batch makes about ${Math.round(each)} g per serving: use it all\\)`));
+  else assert.doesNotMatch(text, /the batch makes about/);
+});
+
+test("3rd audit: the app's consistency check passes for dry-bought rice and the grease left in the pan; a step cleaned of an excluded food no longer counts for another line", () => {
+  const ranch = applyPreferences(importText(RANCH_BOWL.replace("1 tsp onion powder", "1 tsp onion powder\n1 tbsp garlic powder")), settings.profile.preferences).recipe;
+  for (const recipe of [ranch, importText(BEEF)]) {
+    const calc = calculateRecipe(recipe, db);
+    const shopping = buildShoppingList(recipe, calc, db, yields, settings.packages);
+    const portioning = portionRecipe(recipe, calc, yields);
+    const report = auditRecipe(recipe, calc, db, settings.profile, { plan: { yields, packages: settings.packages, shopping, portioning } });
+    const a5 = report.audits[4]!;
+    assert.notEqual(a5.status, "fail", `${recipe.name}: ${a5.findings.join("\n")}`);
+  }
+  assert.deepEqual(ranch.lines.find((l) => l.name === "onion powder")!.usedInSteps, [3]);
 });

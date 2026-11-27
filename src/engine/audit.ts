@@ -16,7 +16,7 @@ import type { FoodDb } from "./fooddb.ts";
 import { preferenceMatches } from "./preferences.ts";
 import { NUTRIENT_KEYS, type IngredientLine, type NutrientKey, type Recipe, type UserProfile } from "./recipe.ts";
 import type { PackageEntry } from "./packages.ts";
-import type { Portioning, ShoppingList } from "./shopping.ts";
+import { asBought, type Portioning, type ShoppingList } from "./shopping.ts";
 import type { YieldDb } from "./yields.ts";
 import type { MacroPreset } from "./presets.ts";
 
@@ -400,6 +400,7 @@ function consistencyAudit(recipe: Recipe, calc: CalcResult, db: FoodDb, plan: Pl
   const fails: string[] = [];
   const warns: string[] = [];
   const eps = 1e-6;
+  const boughtGrams = (line: IngredientLine, grams: number) => (line ? asBought(line, grams, db, plan.yields).grams : grams);
 
   // a) Every ingredient is used in the instructions (or is optional).
   recipe.lines.forEach((line) => {
@@ -429,6 +430,11 @@ function consistencyAudit(recipe: Recipe, calc: CalcResult, db: FoodDb, plan: Pl
   recipe.lines.forEach((line) => {
     const isWater = line.food.kind === "builtin" && line.food.id === "water";
     const count = shopped.get(line.id) ?? 0;
+    // The grease left in the pan comes from the bacon: counted in the nutrition, never bought.
+    if (/\bleft in the pan\b/i.test(line.name)) {
+      if (count !== 0) fails.push(`"${line.name}" comes from another ingredient and shouldn't be on the shopping list.`);
+      return;
+    }
     if (!isWater && count !== 1) fails.push(`"${line.name}" appears ${count} times in the shopping list (expected once).`);
     if (isWater && count !== 0) fails.push(`Water shouldn't be on the shopping list.`);
   });
@@ -448,7 +454,8 @@ function consistencyAudit(recipe: Recipe, calc: CalcResult, db: FoodDb, plan: Pl
       kept *= y.percent / 100;
     }
     if (line.prep?.trimKeptPercent !== undefined) kept *= line.prep.trimKeptPercent / 100;
-    const usable = calcGrams.get(line.id) ?? Number.NaN;
+    // Cooked rice and pasta are bought dry: the dry grams that cook to the recipe's amount (USDA hydration yield).
+    const usable = boughtGrams(line, calcGrams.get(line.id) ?? Number.NaN);
     if (Math.abs(p.usableGrams - usable) > eps) fails.push(`"${line.name}": shopping uses ${p.usableGrams} g, recipe uses ${usable} g.`);
     if (Math.abs(p.purchaseGrams * kept - usable) > eps * 10) {
       fails.push(`"${line.name}": buying ${p.purchaseGrams} g at ${kept * 100}% usable doesn't give ${usable} g.`);
@@ -459,7 +466,7 @@ function consistencyAudit(recipe: Recipe, calc: CalcResult, db: FoodDb, plan: Pl
   const noPackage: string[] = [];
   const typical: string[] = [];
   for (const item of plan.shopping.items) {
-    const usable = item.lineIds.reduce((s, id) => s + (calcGrams.get(id) ?? 0), 0);
+    const usable = item.lineIds.reduce((s, id) => s + boughtGrams(recipe.lines.find((l) => l.id === id)!, calcGrams.get(id) ?? 0), 0);
     if (Math.abs(item.usableGrams - usable) > eps * item.lineIds.length) fails.push(`"${item.name}": item total ${item.usableGrams} g, ingredients ${usable} g.`);
     const purchase = plan.shopping.purchase.filter((p) => item.lineIds.includes(p.lineId)).reduce((s, p) => s + p.purchaseGrams, 0);
     if (Math.abs(item.purchaseGrams - purchase) > eps * item.lineIds.length) fails.push(`"${item.name}": purchase total doesn't add up.`);

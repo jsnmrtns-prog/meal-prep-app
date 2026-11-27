@@ -11,6 +11,9 @@ import {
   cookingSteps,
   describePreset,
   stepsDivide,
+  specifiedName,
+  approximateNote,
+  SAUCE_GROUP,
   summarizeSaved,
   summaryDetails,
   optimizeRecipe,
@@ -32,7 +35,7 @@ import {
   type TargetResult,
   type TradeoffOption,
 } from "../engine/index.ts";
-import { grams, imperial, weight } from "./format.ts";
+import { grams, imperial, imperialAtLeast, weight } from "./format.ts";
 import { shareText, useShopping } from "./ShoppingScreen.tsx";
 import { useUserData } from "./store.tsx";
 import { BackLink, go, useEngine, type Engine } from "./ui.tsx";
@@ -475,10 +478,23 @@ function cookAmount(line: IngredientLine, g: number, inStep = false, dryGrams?: 
   const dry = inStep && /\b(?:uncooked|dry|dried)\b/i.test(line.name) && /\b(?:rice|pasta|noodles|quinoa|oats|couscous|lentils|beans)\b/i.test(line.name) ? " uncooked" : "";
   if (q.kind === "mass") return `${g >= 100 ? (inStep ? `${imperial(g)} / ${grams(g)}` : weight(g)) : grams(g)}${dry}`.replace(/\.0 oz/g, " oz");
   if (q.kind === "volume") return `${amountText(q.amount)} ${unitText(q.unit, q.amount)}`;
+  // Canned food counted drained: the cans are how it's bought, the drained weight is what's counted.
+  if (inStep && /\bdrained\b/i.test(q.portionLabel)) return `${amountText(q.amount)} ${countLabel(q.portionLabel, q.amount)}, drained: ${imperial(g)}`.replace(/\.0 oz/g, " oz");
   return `${amountText(q.amount)} ${countLabel(q.portionLabel, q.amount)}`;
 }
 
+/** An amount part of a step: the amount, or its share when the steps use one amount in several places. */
+function shareOf(p: { share?: { at: number; of: number } }, amount: string): string {
+  if (!p.share) return amount;
+  const part = p.share.of === 2 ? "half" : p.share.of === 3 ? "a third" : p.share.of === 4 ? "a quarter" : `1/${p.share.of}`;
+  if (p.share.at === 1) return `${amount} in all; about ${part} here`;
+  return p.share.at === p.share.of ? "the rest" : `about ${part}`;
+}
+
 type PerMeal = { kcal: number; protein: number; carbs: number; fat: number };
+
+/** The line's name with the detail its nutrition depends on ("97% lean ground beef"). */
+const specName = (data: Computed, l: IngredientLine) => specifiedName(l.name, data.calc.lines.find((c) => c.lineId === l.id)?.food.description ?? "");
 
 /** The recipe's steps, then the app's "divide into containers" step (if the recipe has none), then storage last. */
 function ordered<T extends { added?: "prep" | "store" }>(steps: T[], divide: string | null): (T | string)[] {
@@ -490,7 +506,8 @@ function listAmount(line: IngredientLine, g: number): string {
   const base = cookAmount(line, g);
   if (line.quantity.kind === "mass" || !(g > 0)) return base;
   const w = g >= 100 ? imperial(g) : grams(g);
-  return `${base} (${w}${line.state === "cooked" ? " cooked" : ""})`.replace(/\.0 oz/g, " oz");
+  const state = line.state === "cooked" ? " cooked" : line.quantity.kind === "count" && /\bdrained\b/i.test(line.quantity.portionLabel) ? " drained" : "";
+  return `${base} (${w}${state})`.replace(/\.0 oz/g, " oz");
 }
 
 /** Cooked rice and pasta lines → the dry grams that make them (from the shopping list's conversion). */
@@ -510,16 +527,16 @@ export function cookText(data: Computed, perMeal: PerMeal, notes: string[] = [])
   const lineOf = new Map(recipe.lines.map((l) => [l.id, l]));
   const dry = dryOf(data);
   const amt = (id: string, inStep = false) => cookAmount(lineOf.get(id)!, gramsOf.get(id) ?? 0, inStep, inStep ? dry.get(id) : undefined);
-  const steps = cookingSteps(recipe, data.portioning.portions);
+  const steps = cookingSteps(recipe, data.portioning.portions, gramsOf);
   const stepText = (st: (typeof steps)[number]) =>
-    st.parts.map((p) => (p.kind === "text" ? p.text : ` (${amt(p.lineId, true)})`)).join("") + (st.also.length ? ` Also: ${st.also.map((id) => `${lineOf.get(id)!.name} (${amt(id)})`).join(", ")}.` : "");
+    st.parts.map((p) => (p.kind === "text" ? p.text : ` (${shareOf(p, amt(p.lineId, true))})`)).join("") + (st.also.length ? ` Also: ${st.also.map((id) => `${lineOf.get(id)!.name} (${amt(id)})`).join(", ")}.` : "");
   return [
     recipe.name,
     `Makes ${data.portioning.portions} containers, about ${weight(data.portioning.perContainerGrams)} each (estimated) · ${r0(perMeal.kcal)} kcal · P ${r0(perMeal.protein)} g · C ${r0(perMeal.carbs)} g · F ${r0(perMeal.fat)} g per container`,
     ...notes,
     "",
     "Ingredients",
-    ...recipe.lines.map((l) => `• ${l.name}: ${listAmount(l, gramsOf.get(l.id) ?? 0)}`),
+    ...recipe.lines.map((l) => `• ${specName(data, l)}: ${listAmount(l, gramsOf.get(l.id) ?? 0)}`),
     "",
     "Steps",
     ...ordered(steps, stepsDivide(recipe) ? null : `Divide into ${data.portioning.portions} containers, about ${weight(data.portioning.perContainerGrams)} each (an estimate: weigh the finished batch for exact portions).`).map((st, i) => `${i + 1}. ${typeof st === "string" ? st : stepText(st)}`),
@@ -533,7 +550,7 @@ export function cookBlocks(data: Computed, perMeal: PerMeal, notes: string[] = [
   const lineOf = new Map(recipe.lines.map((l) => [l.id, l]));
   const dry = dryOf(data);
   const amt = (id: string, inStep = false) => cookAmount(lineOf.get(id)!, gramsOf.get(id) ?? 0, inStep, inStep ? dry.get(id) : undefined);
-  const steps = cookingSteps(recipe, data.portioning.portions);
+  const steps = cookingSteps(recipe, data.portioning.portions, gramsOf);
   const out: Block[] = [
     { t: "title", text: recipe.name },
     { t: "sub", text: `Makes ${data.portioning.portions} containers, about ${weight(data.portioning.perContainerGrams)} each (estimated: weigh the finished batch)` },
@@ -544,7 +561,7 @@ export function cookBlocks(data: Computed, perMeal: PerMeal, notes: string[] = [
   for (const l of recipe.lines) {
     if (l.group !== lastGroup && l.group) out.push({ t: "group", text: l.group });
     lastGroup = l.group;
-    out.push({ t: "row", left: l.name, right: listAmount(l, gramsOf.get(l.id) ?? 0), sub: l.optional ? "optional" : undefined });
+    out.push({ t: "row", left: specName(data, l), right: listAmount(l, gramsOf.get(l.id) ?? 0), sub: l.optional ? "optional" : undefined });
   }
   for (const n of notes) out.push({ t: "note", text: n });
   out.push({ t: "heading", text: "Steps" });
@@ -553,7 +570,7 @@ export function cookBlocks(data: Computed, perMeal: PerMeal, notes: string[] = [
       out.push({ t: "step", n: i + 1, runs: [{ text: "Divide into " }, { text: `${data.portioning.portions} containers`, bold: true }, { text: `, about ${weight(data.portioning.perContainerGrams)} each (an estimate: weigh the finished batch for exact portions).` }] });
       return;
     }
-    const runs: Run[] = st.parts.map((p) => (p.kind === "text" ? { text: p.text } : { text: ` (${amt(p.lineId, true)})`, bold: true }));
+    const runs: Run[] = st.parts.map((p) => (p.kind === "text" ? { text: p.text } : { text: ` (${shareOf(p, amt(p.lineId, true))})`, bold: true }));
     if (st.also.length) runs.push({ text: ` Also: ${st.also.map((id) => `${lineOf.get(id)!.name} (${amt(id)})`).join(", ")}.` });
     out.push({ t: "step", n: i + 1, runs });
   });
@@ -567,21 +584,58 @@ const d1 = (n: number | null | undefined) => (n === null || n === undefined ? "?
  * its USDA record and values per 100 g, and what it adds; then the batch and
  * per-container totals, unrounded to 0.1. Anyone can redo the sums from this page.
  */
+/** How well the food record fits the ingredient, said plainly for the nutrition page. */
+function matchText(l: CalcResult["lines"][number], line: IngredientLine | undefined): string {
+  if (l.substituteFor || (line && approximateNote(line.name))) {
+    const why = line ? approximateNote(line.name)?.replace(/: the food picked is the closest stand-in.*$/, "") : null;
+    return `Stand-in${why ? `: ${why}` : l.substituteFor ? ` for ${l.substituteFor}` : ""}`;
+  }
+  if (/Branded/.test(l.food.sourceText)) return "Brand label (USDA Branded Foods): label values are rounded per serving, so a nutrient under about 0.5 g a serving shows as 0";
+  if (l.food.trust === "label") return "Your product label";
+  if (l.food.trust === "builtin") return "Built-in value";
+  if (line && /\bcenter[- ]cut\b/i.test(line.name) && /\bbacon\b/i.test(l.food.description)) return "Generic match: USDA has no center-cut record, so its lab-measured cooked bacon is used (brand labels run about 38–46 g protein per 100 g)";
+  return "USDA generic match";
+}
+
+/**
+ * Where every number comes from, for checking the math: each ingredient's weight,
+ * its USDA record and values per 100 g, and what it adds; sauces made vs eaten;
+ * then the batch and per-container totals, unrounded to 0.1; then the app's checks.
+ * Anyone can redo the sums from this page.
+ */
 export function nutritionBlocks(data: Computed): Block[] {
   const c = data.calc;
+  const lineOf = new Map(data.recipe.lines.map((l) => [l.id, l]));
   const out: Block[] = [
     { t: "heading", text: `Nutrition details: ${data.recipe.name}` },
-    { t: "note", text: "Every ingredient as weighed for the nutrition (raw unless it says cooked or drained), its USDA FoodData Central record, and what it adds to the whole batch. Weights of cups, spoons and pieces use USDA's own portion weights." },
+    {
+      t: "note",
+      text: "Each ingredient as weighed for the nutrition, its USDA FoodData Central record and what it adds to the whole batch. Meat, rice and pasta are counted raw or dry (as USDA lists them), so cooking changes their weight, not these totals; fat that drips off meat as it cooks isn't subtracted, so the totals can run slightly high. Cups, spoons and pieces are weighed with USDA's own portion weights.",
+    },
   ];
   for (const l of c.lines) {
     const n = l.nutrients;
     const per = l.food.per100g;
+    const line = lineOf.get(l.lineId);
     out.push({
       t: "row",
-      left: `${l.name} — ${d1(l.grams)} g`,
+      left: `${line ? specName(data, line) : l.name} — ${d1(l.grams)} g`,
       right: `${d1(n.kcal)} kcal · P ${d1(n.protein)} · C ${d1(n.carbs)} · F ${d1(n.fat)}`,
-      sub: [`${l.food.sourceText}: ${l.food.description}`, `per 100 g: ${d1(per.kcal)} kcal, P ${d1(per.protein)}, C ${d1(per.carbs)}, F ${d1(per.fat)}`, l.substituteFor ? `stand-in for ${l.substituteFor}` : null, l.gramsBasis && !/^Weighed/i.test(l.gramsBasis) ? l.gramsBasis : null].filter(Boolean).join(" · "),
+      sub: [
+        `${l.food.sourceText}: ${l.food.description}`,
+        `per 100 g: ${d1(per.kcal)} kcal, P ${d1(per.protein)}, C ${d1(per.carbs)}, F ${d1(per.fat)}`,
+        l.gramsBasis && !/^Weighed/i.test(l.gramsBasis) ? l.gramsBasis : null,
+        matchText(l, line),
+      ].filter(Boolean).join(" · "),
     });
+  }
+  // Sauces and dressings: what's made, and that all of it is eaten.
+  const groups = [...new Set(data.recipe.lines.map((l) => l.group).filter((g): g is string => !!g && SAUCE_GROUP.test(g)))];
+  for (const g of groups) {
+    const ls = c.lines.filter((l) => lineOf.get(l.lineId)?.group === g);
+    const made = ls.reduce((s, l) => s + l.grams, 0);
+    const kcal = ls.reduce((s, l) => s + (l.nutrients.kcal ?? 0), 0);
+    out.push({ t: "row", left: `${g} (sauce): made ${d1(made)} g`, right: `${d1(kcal)} kcal in all`, sub: `All of it is eaten: about ${d1(made / c.portions)} g per container, so made = eaten and nothing is left over.` });
   }
   const b = c.batch;
   const pp = c.perPortion;
@@ -589,8 +643,14 @@ export function nutritionBlocks(data: Computed): Block[] {
   out.push(
     { t: "row", left: "Whole batch", right: `${d1(b.kcal.value)} kcal · P ${d1(b.protein.value)} · C ${d1(b.carbs.value)} · F ${d1(b.fat.value)}` },
     { t: "row", left: `Per container (÷ ${c.portions})`, right: `${d1(pp.kcal.value)} kcal · P ${d1(pp.protein.value)} · C ${d1(pp.carbs.value)} · F ${d1(pp.fat.value)}` },
+    { t: "row", left: "Cooked weight (estimate)", right: `${imperial(data.portioning.batchCookedGrams)} in all · about ${grams(data.portioning.perContainerGrams)} per container`, sub: "From USDA cooking yields; weigh the finished batch for exact portions." },
   );
   if (lower) out.push({ t: "note", text: "Some foods have no USDA value for a nutrient: those totals are a lower bound." });
+  // The app's own checks, each one separate from the others.
+  out.push({ t: "group", text: `Checks: ${STATUS_TEXT[data.report.status].label}` });
+  for (const a of data.report.audits) {
+    out.push({ t: "row", left: `${a.id}. ${a.name}`, right: a.status === "pass" ? "Passed" : a.status === "warn" ? "Passed, notes" : a.status === "fail" ? "Failed" : a.status, sub: a.findings.length ? a.findings.join(" ") : undefined });
+  }
   return out;
 }
 
@@ -600,7 +660,7 @@ export function CookView({ data, perMeal, notes, targets, forPrint = false }: { 
   const lineOf = new Map(recipe.lines.map((l) => [l.id, l]));
   const dry = dryOf(data);
   const amt = (id: string) => cookAmount(lineOf.get(id)!, gramsOf.get(id) ?? 0);
-  const steps = cookingSteps(recipe, data.portioning.portions);
+  const steps = cookingSteps(recipe, data.portioning.portions, gramsOf);
   const s = STATUS_TEXT[data.report.status];
   const ok = (key: string) => targets?.find((t) => t.key === key)?.ok;
   const tick = (key: string) => (ok(key) === true ? " ✓" : ok(key) === false ? " ✗" : "");
@@ -624,7 +684,7 @@ export function CookView({ data, perMeal, notes, targets, forPrint = false }: { 
             <div key={l.id}>
               {head}
               <div className="row cook__ing">
-                <span className="row__label">{l.name}{l.optional ? <span className="row__sub">optional</span> : null}</span>
+                <span className="row__label">{specName(data, l)}{l.optional ? <span className="row__sub">optional</span> : null}</span>
                 <span className="row__value">{listAmount(l, gramsOf.get(l.id) ?? 0)}</span>
               </div>
             </div>
@@ -639,7 +699,7 @@ export function CookView({ data, perMeal, notes, targets, forPrint = false }: { 
         <ol className="steps steps--card cook__steps" data-testid="cook-steps">
           {steps.filter((st) => st.added !== "store").map((st, i) => (
             <li key={i}>
-              {st.parts.map((p, k) => (p.kind === "text" ? <span key={k}>{p.text}</span> : <strong key={k} className="amt"> ({cookAmount(lineOf.get(p.lineId)!, gramsOf.get(p.lineId) ?? 0, true, dry.get(p.lineId))})</strong>))}
+              {st.parts.map((p, k) => (p.kind === "text" ? <span key={k}>{p.text}</span> : <strong key={k} className="amt"> ({shareOf(p, cookAmount(lineOf.get(p.lineId)!, gramsOf.get(p.lineId) ?? 0, true, dry.get(p.lineId)))})</strong>))}
               {st.also.length > 0 && <span className="cook__also">Also: {st.also.map((id) => `${lineOf.get(id)!.name} (${amt(id)})`).join(", ")}</span>}
             </li>
           ))}
@@ -835,14 +895,18 @@ export function buyText(item: ShoppingItem): string {
   switch (b.kind) {
     case "package":
       return `${b.count} × ${b.label}`;
-    case "each":
-      return `${b.count} ${b.label}${b.count === 1 ? "" : "s"}`;
+    case "each": {
+      const n = `${b.count} ${b.label}${b.count === 1 ? "" : "s"}`;
+      if (item.drained) return `${n} (enough for ${imperialAtLeast(item.usableGrams)} drained)`;
+      if (/^slice$/i.test(b.label)) return `${n} (packs vary: check the count)`;
+      return n;
+    }
     case "by_weight":
       return (b.grams - item.usableGrams > 1 ? `about ${imperial(b.grams)} (the recipe uses ${imperial(item.usableGrams)})` : `${imperial(b.grams)} by weight`).replace(/\.0 oz/g, " oz");
     case "pantry":
       return `${grams(b.grams)} used`;
     case "unknown_package":
-      return `at least ${imperial(b.grams)}`;
+      return `at least ${imperialAtLeast(b.grams)}`;
   }
 }
 

@@ -32,6 +32,22 @@ for (const [name, ds] of Object.entries(sources.datasets)) {
   console.log(`ok ${name} ${ds.release} (sha256 verified)`);
 }
 
+// Branded Foods: downloaded and checked, not unpacked (3 GB); build-fooddb streams the picked products.
+if (sources.branded) {
+  const b = sources.branded;
+  const zipPath = join(rawDir, b.file);
+  let bytes = existsSync(zipPath) ? await readFile(zipPath) : null;
+  if (!bytes || sha256(bytes) !== b.sha256) {
+    console.log(`Downloading branded: ${sources.baseUrl + b.file}`);
+    const res = await fetch(sources.baseUrl + b.file);
+    if (!res.ok) throw new Error(`Download failed (${res.status}) for ${b.file}`);
+    bytes = Buffer.from(await res.arrayBuffer());
+    await writeFile(zipPath, bytes);
+  }
+  if (sha256(bytes) !== b.sha256) throw new Error(`Checksum mismatch for ${b.file}`);
+  console.log(`ok branded ${b.release} (sha256 verified)`);
+}
+
 for (const [name, f] of Object.entries(sources.extraFiles ?? {})) {
   const path = join(rawDir, f.file);
   let bytes = existsSync(path) ? await readFile(path) : null;

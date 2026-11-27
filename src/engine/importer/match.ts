@@ -80,8 +80,9 @@ const SYNONYMS: [RegExp, string][] = [
   [/\bcorn ?flakes\b/i, "cereals corn flakes"],
   [/\b(?:italian |panko |seasoned )?bread ?crumbs\b|\bpanko\b/i, "bread crumbs dry grated seasoned"],
   [/\bmirin\b/i, "sake"],
-  [/^(?!.*\b(?:mix|dry|powder)\b).*\balfredo(?: sauce)?\b/i, "sauce cheese ready-to-serve"],
-  [/\branch (?:seasoning|mix|dressing mix|packet|powder)\b|\bdry ranch\b/i, "seasoning mix dry taco original"],
+  [/^(?!.*\b(?:mix|dry|powder)\b)(?=.*\b(?:light|lite|reduced[- ]fat|low[- ]fat)\b).*\balfredo(?: sauce)?\b/i, "alfredo sauce light jarred"],
+  [/^(?!.*\b(?:mix|dry|powder|light|lite|reduced[- ]fat|low[- ]fat)\b).*\balfredo(?: sauce)?\b/i, "alfredo sauce jarred ragu classic"],
+  [/\branch (?:seasoning|mix|dressing mix|dip mix|packet|powder)\b|\bdry ranch\b/i, "ranch seasoning mix dry"],
   [/\bpico de gallo\b|\bpico\b/i, "sauce salsa ready-to-serve"],
   [/\barrabbiata\b|\bmarinara\b/i, "sauce pasta spaghetti marinara ready-to-serve"],
   [/\bandouille\b|\bsmoked sausage\b/i, "sausage smoked link sausage pork"],
@@ -189,8 +190,7 @@ const APPROXIMATE: [RegExp, string][] = [
   [/\bsumac\b/i, "USDA has no sumac (paprika used)"],
   [/\btzatziki\b/i, "USDA has no tzatziki (Greek yogurt used)"],
   [/\bmirin\b/i, "USDA has no mirin (sake used)"],
-  [/^(?!.*\b(?:mix|dry|powder)\b).*\balfredo(?: sauce)?\b/i, "USDA has no jarred alfredo sauce (ready-to-serve cheese sauce used, about the same calories)"],
-  [/\branch (?:seasoning|mix|dressing mix|packet|powder)\b|\bdry ranch\b/i, "USDA has no dry ranch mix (dry taco seasoning mix used, a similar dry seasoning blend)"],
+
   [/\blime zest\b|\bzest of (?:\d+ |a |one )?limes?\b/i, "USDA has no lime peel (lemon peel used)"],
 ];
 
@@ -283,6 +283,8 @@ export function suggestFoods(rawName: string, db: FoodDb, limit = 6, want?: Matc
       if (COOKED.test(f.description) !== wantsCooked) score -= 8;
       if (!hasPortion(f, want)) score -= 15;
       if (f.dataset === "foundation") score += 0.5;
+      // A brand's label record only when the synonym asks for that product.
+      if (f.dataset === "branded" && !(qi < synonymCount)) score -= 30;
       // Brand-name records (UNCLE BENS, SILK) and snacks are rarely what a recipe means.
       if (/\b[A-Z]{3,}\b/.test(f.description.replace(/\bUSDA\b/g, "")) || /^snacks\b/i.test(f.description)) score -= 10;
       const prev = best.get(f.fdcId);

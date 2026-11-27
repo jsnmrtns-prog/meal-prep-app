@@ -3,6 +3,7 @@
  * Every change is recorded so the user can see exactly what was altered.
  */
 import type { IngredientLine, IngredientPreference, Recipe } from "./recipe.ts";
+import { upgradeSavedLines } from "./importer/match.ts";
 
 export interface PreferenceChange {
   lineId: string;
@@ -76,7 +77,10 @@ export function applyPreferences(
     }
     return text === st.text ? st : { ...st, text };
   });
-  return { recipe: { ...recipe, lines, steps }, changes };
+  // A line linked to a step only through the words just taken out ("onion powder" to the
+  // step with the green onions) is linked again to the steps that still name it.
+  const cleaned = { ...recipe, lines, steps };
+  return { recipe: steps.some((st, i) => st !== recipe.steps[i]) ? upgradeSavedLines(cleaned) : cleaned, changes };
 }
 
 const VERB_AFTER = /^(?:saut|cook|stir|mix|toss|serve|combine|set|let|simmer|fry|bake|blend|heat|season|add|top|garnish|enjoy|transfer|place|pour|sprinkle|divide)/i;

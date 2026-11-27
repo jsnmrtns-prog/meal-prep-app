@@ -14,8 +14,14 @@
 import { stepMentionsLine } from "./audit.ts";
 import type { IngredientLine, Recipe } from "./recipe.ts";
 import { isMassUnit, massToGrams } from "./units.ts";
+import { SAUCE_GROUP } from "./optimizer.ts";
+import { servingOfGroup } from "./sauce.ts";
 
-export type StepPart = { kind: "text"; text: string } | { kind: "amount"; lineId: string };
+/**
+ * An amount written into a step. `share` is set when the steps use one listed amount in
+ * several places ("season with salt" twice): "part" is the first (k of `of` places), "rest" a later one.
+ */
+export type StepPart = { kind: "text"; text: string } | { kind: "amount"; lineId: string; share?: { at: number; of: number } };
 
 export interface CookingStep {
   parts: StepPart[];
@@ -125,8 +131,34 @@ const AIR_FRYER = /\bair[ -]?fr(?:y|ier|yer)/i;
 const AIR_FRYER_BATCH_G = 900;
 const RICE_COOKED_IN_STEPS = /\b(?:cook|boil|steam|prepare|make)(?:ing|s)?\s+(?:the\s+|your\s+)?(?:\w+\s+){0,2}rice\b|\brice\b[^.]*\b(?:according to|per)\b[^.]*\b(?:package|packet|instructions)|\brice cooker\b|\b(?:add|stir in|pour in)\s+(?:the\s+)?(?:uncooked|dry|raw)\s+rice\b(?![^.]*\bcooked\b)/i;
 
-export function cookingSteps(recipe: Recipe, containers = recipe.portions): CookingStep[] {
+/** Salt, pepper and other seasonings the steps add more than once from one listed amount. */
+const SPLITTABLE = (l: IngredientLine) => /^(?:(?:sea |kosher |table |fine )?salt|(?:(?:cracked|ground|freshly ground) )?(?:black )?pepper|salt and pepper)$/i.test(l.name.trim());
+
+/**
+ * `grams` (the calculated grams of each line) lets a sauce step say how much each serving
+ * really gets when rounding made the batch a little more or less than the step's figure.
+ */
+export function cookingSteps(recipe: Recipe, containers = recipe.portions, grams?: Map<string, number>): CookingStep[] {
   const where = amountSteps(recipe);
+  // A seasoning whose amount is written in one step but that later steps add again
+  // ("season with salt and pepper" in steps 3 and 5): those steps share the listed amount.
+  const laterUses = new Map<number, string[]>();
+  const shareCount = new Map<string, number>();
+  for (const l of recipe.lines) {
+    const n = where.get(l.id);
+    if (!n || !SPLITTABLE(l) || l.stepsInferred) continue;
+    const key = l.name.toLowerCase().trim();
+    const twins = recipe.lines.filter((o) => o.id !== l.id && o.name.toLowerCase().trim() === key);
+    for (let k = n + 1; k <= recipe.steps.length; k++) {
+      if (twins.some((o) => where.get(o.id) === k || (where.get(o.id) ?? 0) > n)) break;
+      if (!mentionPass(recipe.steps[k - 1]!.text, l.name, [], true) && !mentionPass(recipe.steps[k - 1]!.text, l.name, [], false)) continue;
+      laterUses.set(k, [...(laterUses.get(k) ?? []), l.id]);
+      shareCount.set(l.id, (shareCount.get(l.id) ?? 1) + 1);
+    }
+  }
+  const shareSeen = new Map<string, number>();
+  const sauceGroups = [...new Set(recipe.lines.map((l) => l.group).filter((g): g is string => !!g && SAUCE_GROUP.test(g)))];
+  const sauceSaid = new Map(sauceGroups.map((g) => [g, servingOfGroup(recipe.steps.map((st) => st.text), g)] as const));
   // Where each raw meat is cooked: the first step from its amount on that names it and cooks it.
   const cookStep = new Map<string, number>();
   const sayTemp = (t: string) => /\d{3}\s*°?\s*F\b[^.]*\b(?:internal|thermometer|inside|center|centre)|\b(?:internal|thermometer)[^.]*\d{3}\s*°?\s*F\b/i.test(t);
@@ -142,7 +174,7 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions): Cook
         const all = sentencesOf(recipe.steps[n - 1]!.text);
         const start = n === from ? Math.max(0, all.findIndex(named)) : 0;
         const ss = all.slice(start);
-        const ok = ss.some((x) => named(x) && cooks(x)) || (ss.some(named) && ss.some((x) => DONE.test(x) && !other(x))) || (n === from + 1 && COOKS.test(ss[0] ?? "") && !other(ss[0]!));
+        const ok = ss.some((x) => named(x) && cooks(x) && !/\bwhile\b/i.test(x)) || (ss.some(named) && ss.some((x) => DONE.test(x))) || (n === from + 1 && COOKS.test(ss[0] ?? "") && !other(ss[0]!));
         if (ok) {
           cookStep.set(l.id, n);
           break;
@@ -157,6 +189,20 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions): Cook
     // "Divide into 5 portions" follows the plan's number of containers.
     // The container weights are a forecast; weighing the cooked batch makes the split exact.
     let text = step.text.replace(DIVIDE, (_m, a: string, num: string, b: string) => `${a}${num === String(containers) ? num : String(containers)}${b} (weigh the finished batch and split it evenly)`);
+    // "Drizzle with ~50 g ranch per serving" when rounding made the batch a little more or less:
+    // say what each serving really gets, so the whole batch (what's counted) is used.
+    if (grams) {
+      for (const g of sauceGroups) {
+        const said = sauceSaid.get(g);
+        if (!said || !text.includes(said.said)) continue;
+        const made = recipe.lines.filter((l) => l.group === g).reduce((sum, l) => sum + (grams.get(l.id) ?? 0), 0);
+        const each = made / containers;
+        if (!(made > 0) || Math.abs(each - said.grams) <= said.grams * 0.03) continue;
+        const base = said.said.trim();
+        const end = /[.!?]$/.test(base) ? base.slice(-1) : "";
+        text = text.replace(said.said, `${end ? base.slice(0, -1) : base} (the batch makes about ${Math.round(each)} g per serving: use it all)${end}`);
+      }
+    }
     // Food safety: the steps say how long; a thermometer says when it's done. The note goes
     // right after the sentence that cooks the meat.
     const extra: string[] = [];
@@ -176,7 +222,7 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions): Cook
       let k = sentences.findIndex((x) => names(x) && DONE.test(x));
       if (k < 0) k = sentences.findIndex((x) => names(x) && cooks(x) && !other(x) && !/\b(?:marinates?|marinating|while)\b/i.test(x));
       if (k < 0) k = sentences.findIndex((x) => names(x) && cooks(x) && !/\b(?:marinates?|marinating|while)\b/i.test(x));
-      if (k < 0) k = sentences.findIndex((x) => DONE.test(x) && !other(x));
+      if (k < 0) k = sentences.findIndex((x) => DONE.test(x));
       if (k < 0) k = sentences.findIndex((x) => cooks(x) && !other(x));
       if (k < 0) k = sentences.length - 1;
       const head = sentences.slice(0, k + 1).join("").replace(/\s+$/, "");
@@ -185,7 +231,7 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions): Cook
     }
     // Longer names first, so "egg whites" claims its words before "eggs".
     const here = recipe.lines.filter((l) => where.get(l.id) === n).sort((a, b) => b.name.split(/\s+/).length - a.name.split(/\s+/).length);
-    const inserts: { at: number; lineId: string }[] = [];
+    const inserts: { at: number; lineId: string; share?: { at: number; of: number } }[] = [];
     const taken: [number, number][] = [];
     const also: string[] = [];
     // Full-name matches for every ingredient first, then single words, so "pepper" goes to the black pepper.
@@ -213,12 +259,26 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions): Cook
       }
     }
     for (const line of here) if (!placed.has(line.id)) also.push(line.id);
+    for (const id of laterUses.get(n) ?? []) {
+      const line = recipe.lines.find((l) => l.id === id)!;
+      const span = mentionPass(text, line.name, taken, true) ?? mentionPass(text, line.name, taken, false);
+      if (!span) continue;
+      taken.push(span);
+      inserts.push({ at: span[1], lineId: id });
+    }
+    for (const ins of inserts) {
+      const of = shareCount.get(ins.lineId);
+      if (!of) continue;
+      const at = (shareSeen.get(ins.lineId) ?? 0) + 1;
+      shareSeen.set(ins.lineId, at);
+      ins.share = { at, of };
+    }
     inserts.sort((a, b) => a.at - b.at);
     const parts: StepPart[] = [];
     let pos = 0;
     for (const ins of inserts) {
       parts.push({ kind: "text", text: text.slice(pos, ins.at) });
-      parts.push({ kind: "amount", lineId: ins.lineId });
+      parts.push(ins.share ? { kind: "amount", lineId: ins.lineId, share: ins.share } : { kind: "amount", lineId: ins.lineId });
       pos = ins.at;
     }
     parts.push({ kind: "text", text: text.slice(pos) });

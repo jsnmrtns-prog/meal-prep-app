@@ -560,7 +560,7 @@ function ReviewRow({ index, row, resolved, engine, onChange }: {
           <Field label="Name (as the steps call it)">
             <input className="input" aria-label={`Name ${index + 1}`} value={p.name} onChange={(e) => setParsed({ name: e.target.value })} />
           </Field>
-          <Field label="USDA food" hint={resolved.food ? `${resolved.food.per100g.kcal} kcal · P ${resolved.food.per100g.protein} · C ${resolved.food.per100g.carbs} · F ${resolved.food.per100g.fat} per 100 g · ${resolved.food.dataset === "foundation" ? "Foundation" : "SR Legacy"} ${resolved.food.fdcId}` : null}>
+          <Field label="USDA food" hint={resolved.food ? `${resolved.food.per100g.kcal} kcal · P ${resolved.food.per100g.protein} · C ${resolved.food.per100g.carbs} · F ${resolved.food.per100g.fat} per 100 g · ${resolved.food.dataset === "foundation" ? "Foundation" : resolved.food.dataset === "branded" ? "Branded (label)" : "SR Legacy"} ${resolved.food.fdcId}` : null}>
             <select className="input" aria-label={`USDA food ${index + 1}`} value={typeof row.choice === "number" ? String(row.choice) : ""} onChange={(e) => onChange({ choice: e.target.value ? Number(e.target.value) : null, override: null, confirmed: false })}>
               {!resolved.food && <option value="">Choose a food</option>}
               {options.map((f) => <option key={f.fdcId} value={f.fdcId}>{f.description}</option>)}

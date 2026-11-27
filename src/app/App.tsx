@@ -362,7 +362,7 @@ function SettingsScreen(): ReactElement {
 }
 
 function NutritionDataSection(): ReactElement {
-  const [info, setInfo] = useState<{ size: number; version: string; releases: { foundation: string; srLegacy: string }; citation: string } | null>(null);
+  const [info, setInfo] = useState<{ size: number; version: string; releases: { foundation: string; srLegacy: string; branded?: string }; citation: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     loadFoodDb().then(
@@ -380,6 +380,7 @@ function NutritionDataSection(): ReactElement {
           <Row label="Foods" value={info.size.toLocaleString()} testId="food-count" />
           <Row label="Foundation Foods" value={info.releases.foundation} />
           <Row label="SR Legacy" value={info.releases.srLegacy} />
+          {info.releases.branded && <Row label="Branded Foods (3 products)" value={info.releases.branded} />}
           <Row label="Data version" value={info.version} small />
           <a className="row-button" href="#/foods">Look up a food</a>
           <div className="empty">

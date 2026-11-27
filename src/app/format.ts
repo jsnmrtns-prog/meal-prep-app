@@ -21,3 +21,11 @@ export function grams(g: number): string {
 export function weight(g: number): string {
   return `${imperial(g)} (${grams(g)})`;
 }
+
+/** For "buy at least": rounded up to the next 0.1 oz, so the amount shown always covers what's needed. */
+export function imperialAtLeast(grams: number): string {
+  const tenths = Math.ceil((grams / OZ) * 10 - 1e-6);
+  const lb = Math.floor(tenths / 160);
+  const oz = (tenths - lb * 160) / 10;
+  return lb > 0 ? (oz === 0 ? `${lb} lb` : `${lb} lb ${oz.toFixed(1)} oz`) : `${oz.toFixed(1)} oz`;
+}

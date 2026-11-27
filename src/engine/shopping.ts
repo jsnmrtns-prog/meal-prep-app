@@ -45,6 +45,8 @@ export interface ShoppingItem {
     | { kind: "pantry"; grams: number }
     | { kind: "unknown_package"; grams: number };
   notes: string[];
+  /** The nutrition counts the drained food (canned beans): buy enough to weigh this much after draining. */
+  drained?: true;
 }
 
 export interface ShoppingList {
@@ -139,7 +141,7 @@ const BOUGHT_DRY: { cooked: RegExp; dry: number; yieldId: string }[] = [
 ];
 
 /** The line as it's bought: cooked rice or pasta as dry, with the grams that makes. */
-function asBought(line: IngredientLine, grams: number, db: FoodDb, yields: YieldDb): { line: IngredientLine; grams: number; note: string | null } {
+export function asBought(line: IngredientLine, grams: number, db: FoodDb, yields: YieldDb): { line: IngredientLine; grams: number; note: string | null } {
   if (line.food.kind !== "usda") return { line, grams, note: null };
   const food = db.get(line.food.fdcId);
   const rule = BOUGHT_DRY.find((r) => r.cooked.test(food.description));
@@ -250,9 +252,11 @@ export function buildShoppingList(
       notes.push("Package size not set: buy at least this amount.");
     }
     if (lines.some((l) => l.substituteFor)) notes.push(`Buy the real ${lines.find((l) => l.substituteFor)!.substituteFor}; nutrition is estimated with a stand-in.`);
+    const desc = first.food.kind === "usda" ? db.get(first.food.fdcId).description : "";
     items.push({
       key,
-      name: lines.length > 1 ? shortestName(lines) : first.name,
+      ...(/\bdrained\b/i.test(desc) ? { drained: true as const } : {}),
+      name: specifiedName(lines.length > 1 ? shortestName(lines) : first.name, desc),
       category: categoryFor(first, db),
       lineIds: lines.map((l) => l.id),
       usableGrams,
@@ -353,4 +357,18 @@ export function combineRecipes(recipes: Recipe[]): Recipe {
       }),
     ),
   };
+}
+
+/**
+ * The name with the detail the nutrition depends on, when the recipe's own name leaves it
+ * out: "lean ground beef" counted as USDA's 97% lean becomes "97% lean ground beef", so
+ * nobody buys 90% for it.
+ */
+export function specifiedName(name: string, description: string): string {
+  const lean = /\b(\d{2})% lean\b/i.exec(description)?.[1];
+  if (lean && !/\d+\s*%/.test(name)) {
+    if (/\b(?:extra[- ])?lean\b/i.test(name)) return name.replace(/\b(?:extra[- ])?lean\b/i, `${lean}% lean`);
+    if (/\bground\b/i.test(name)) return `${lean}% lean ${name}`;
+  }
+  return name;
 }

@@ -6,6 +6,7 @@ import {
   calculateRecipe,
   combineRecipes,
   optimizeRecipe,
+  type MacroPreset,
   type Recipe,
   type Settings,
   type ShoppingItem,
@@ -28,6 +29,8 @@ export function useShopping(): {
   toggle: (key: string) => Promise<void>;
   clearTicks: () => Promise<void>;
   clearAll: () => Promise<void>;
+  addExtra: (text: string) => Promise<void>;
+  removeExtra: (id: string) => Promise<void>;
 } {
   const { settings, saveSettings } = useUserData();
   const selection = settings.shopping ?? EMPTY;
@@ -46,6 +49,13 @@ export function useShopping(): {
     toggle: (key) => save({ ...selection, checked: selection.checked.includes(key) ? selection.checked.filter((k) => k !== key) : [...selection.checked, key] }),
     clearTicks: () => save({ ...selection, checked: [] }),
     clearAll: () => save(EMPTY),
+    addExtra: (text) => {
+      const t = text.trim();
+      if (!t) return Promise.resolve();
+      const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      return save({ ...selection, extras: [...(selection.extras ?? []), { id, text: t.slice(0, 120) }] });
+    },
+    removeExtra: (id) => save({ ...selection, extras: (selection.extras ?? []).filter((x) => x.id !== id), checked: selection.checked.filter((k) => k !== `extra-${id}`) }),
   };
 }
 
@@ -58,11 +68,13 @@ interface Planned {
   note: string | null;
   /** Notes for following the steps, e.g. a swap ("Use chicken breast wherever the steps say thighs"). */
   stepNotes: string[];
+  /** The targets this plan meets (the option's, when one was picked), for the checks in the package. */
+  targets?: MacroPreset;
 }
 
 /** Each entry's recipe at its plan's amounts (preferences applied); the original if the plan can't be met. */
 export function plannedRecipes(selection: ShoppingSelection, recipes: { id: string; recipe: Recipe }[], settings: Settings, engine: Engine): Planned[] {
-  return selection.entries.flatMap((e) => {
+  return selection.entries.flatMap((e): Planned[] => {
     const saved = recipes.find((r) => r.id === e.recipeId);
     if (!saved) return [];
     const base = prepared(saved.recipe, settings, engine.db).recipe;
@@ -82,7 +94,7 @@ export function plannedRecipes(selection: ShoppingSelection, recipes: { id: stri
         // An option can change the calories for this recipe ("Change to 870 kcal per meal"): say so.
         const kcal = plan.preset.kcal;
         const planLabel = `${kcal} kcal`;
-        return [{ recipeId: saved.id, name: saved.recipe.name, planLabel, containers: plan.recipe.portions, recipe: plan.recipe, note, stepNotes: plan.stepNotes.filter((n) => !/^Divide into /.test(n)) }];
+        return [{ recipeId: saved.id, name: saved.recipe.name, planLabel, containers: plan.recipe.portions, recipe: plan.recipe, note, stepNotes: plan.stepNotes.filter((n) => !/^Divide into /.test(n)), targets: plan.preset }];
       }
       return [{ recipeId: saved.id, name: saved.recipe.name, planLabel: "Original amounts", containers: base.portions, recipe: base, note: `Can't meet the ${preset.kcal} kcal plan, so the original amounts are used.`, stepNotes: [] }];
     } catch {
@@ -91,7 +103,12 @@ export function plannedRecipes(selection: ShoppingSelection, recipes: { id: stri
   });
 }
 
-export function listText(planned: Planned[], items: ShoppingItem[]): string {
+/** Just your extra items, as text. */
+function extrasText(selection: ShoppingSelection): string {
+  return ["Shopping list", "", "Extras", ...(selection.extras ?? []).map((x) => `☐ ${x.text}`)].join("\n");
+}
+
+export function listText(planned: Planned[], items: ShoppingItem[], selection?: ShoppingSelection): string {
   const out: string[] = ["Shopping list", "", ...planned.map((p) => `• ${p.name} (${p.planLabel}, ${p.containers} containers)`), ""];
   let last = "";
   for (const i of items.filter((x) => x.buy.kind !== "pantry")) {
@@ -100,6 +117,7 @@ export function listText(planned: Planned[], items: ShoppingItem[]): string {
     out.push(`☐ ${i.name}: ${buyText(i)}`);
   }
   const pantry = items.filter((x) => x.buy.kind === "pantry");
+  if (selection?.extras?.length) out.push("", "Extras", ...selection.extras.map((x) => `☐ ${x.text}`));
   if (pantry.length) out.push("", "Check you have", ...pantry.map((i) => `☐ ${i.name}`));
   return out.join("\n").replace(/\n{3,}/g, "\n\n");
 }
@@ -121,6 +139,41 @@ export async function shareText(title: string, text: string): Promise<"shared" |
   }
 }
 
+/** Your own items: anything else to pick up (snacks, drinks, paper towels). Not part of any recipe's nutrition. */
+function ExtrasSection({ shop }: { shop: ReturnType<typeof useShopping> }): ReactElement {
+  const [text, setText] = useState("");
+  const extras = shop.selection.extras ?? [];
+  const add = () => {
+    if (!text.trim()) return;
+    void shop.addExtra(text);
+    setText("");
+  };
+  return (
+    <section className="section" data-testid="shopping-extras">
+      <h2 className="section__title">Extras{extras.length ? ` (${extras.length})` : ""}</h2>
+      <div className="card">
+        {extras.map((x) => {
+          const on = shop.selection.checked.includes(`extra-${x.id}`);
+          return (
+            <div key={x.id} className="extras-row">
+              <label className={`shop-row${on ? " shop-row--done" : ""}`}>
+                <input type="checkbox" checked={on} onChange={() => void shop.toggle(`extra-${x.id}`)} aria-label={x.text} />
+                <span className="shop-row__name">{x.text}</span>
+              </label>
+              <button className="small-button" aria-label={`Remove ${x.text}`} onClick={() => void shop.removeExtra(x.id)}>Remove</button>
+            </div>
+          );
+        })}
+        <form className="extras-add" onSubmit={(e) => { e.preventDefault(); add(); }}>
+          <input className="extras-add__input" type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Add an item, like protein bars" aria-label="Extra item" enterKeyHint="done" maxLength={120} />
+          <button className="small-button" type="submit" disabled={!text.trim()}>Add</button>
+        </form>
+      </div>
+      <p className="footnote">Snacks, drinks, anything else. They go on the list and the PDF, but not into any recipe's nutrition.</p>
+    </section>
+  );
+}
+
 export function ShoppingScreen(): ReactElement {
   const { settings, recipes } = useUserData();
   const { engine } = useEngine();
@@ -137,11 +190,19 @@ export function ShoppingScreen(): ReactElement {
 
   if (selection.entries.length === 0) {
     return (
-      <div className="empty-state" data-testid="shopping-empty">
-        <p className="lead">Your shopping list is empty.</p>
-        <p className="lead">Open a recipe, pick a plan (like 750 kcal), and tap <strong>Add to shopping list</strong>. Add as many recipes as you're prepping, and their ingredients are combined here.</p>
-        <a className="primary-action" href="#/recipes">Go to My Recipes</a>
-      </div>
+      <>
+        <div className="empty-state" data-testid="shopping-empty">
+          <p className="lead">No recipes on your shopping list yet.</p>
+          <p className="lead">Open a recipe, pick a plan (like 750 kcal), and tap <strong>Add to shopping list</strong>. Add as many recipes as you're prepping, and their ingredients are combined here.</p>
+          <a className="primary-action" href="#/recipes">Go to My Recipes</a>
+        </div>
+        <ExtrasSection shop={shop} />
+        {(selection.extras ?? []).length > 0 && (
+          <div className="actions actions--center">
+            <button className="action" onClick={() => void shareText("Shopping list", extrasText(selection))}>Share list</button>
+          </div>
+        )}
+      </>
     );
   }
   if (!built) return <p className="lead">Making your list…</p>;
@@ -187,6 +248,8 @@ export function ShoppingScreen(): ReactElement {
         </div>
       </section>
 
+      <ExtrasSection shop={shop} />
+
       {pantry.length > 0 && (
         <details className="more more--section fold" data-testid="shopping-pantry">
           <summary>Check you have these ({pantry.length})</summary>
@@ -202,7 +265,7 @@ export function ShoppingScreen(): ReactElement {
       <p className="footnote footnote--tight">This shopping list plus every recipe with its amounts, in one PDF to print or send.</p>
 
       <div className="actions actions--center">
-        <button className="action" onClick={() => void shareText("Shopping list", listText(built.planned, built.items)).then((r) => r === "copied" && alertCopied())}>Share list</button>
+        <button className="action" onClick={() => void shareText("Shopping list", listText(built.planned, built.items, selection)).then((r) => r === "copied" && alertCopied())}>Share list</button>
         {selection.checked.length > 0 && <button className="action" onClick={() => void shop.clearTicks()}>Untick all</button>}
         <button className="action action--danger" onClick={() => { if (window.confirm("Clear the shopping list? Your recipes stay saved.")) void shop.clearAll(); }}>Clear list</button>
       </div>
@@ -219,7 +282,7 @@ function alertCopied(): void {
   setTimeout(() => el.remove(), 2500);
 }
 
-type Built = { planned: Planned[]; items: ShoppingItem[]; cooked: { p: Planned; data: ReturnType<typeof analyse>; perMeal: ReturnType<typeof perPortionOf> }[] };
+type Built = { planned: Planned[]; items: ShoppingItem[]; extras?: { id: string; text: string }[]; cooked: { p: Planned; data: ReturnType<typeof analyse>; perMeal: ReturnType<typeof perPortionOf> }[] };
 
 /** The package as PDF blocks: what's being prepped, the shopping list, then one recipe per page. */
 export function packageBlocks(built: Built): Block[] {
@@ -231,6 +294,10 @@ export function packageBlocks(built: Built): Block[] {
     if (item.category !== last) out.push({ t: "group", text: item.category });
     last = item.category;
     out.push({ t: "row", left: item.name, right: buyText(item), box: true });
+  }
+  if (built.extras?.length) {
+    out.push({ t: "group", text: "Extras" });
+    for (const x of built.extras) out.push({ t: "row", left: x.text, box: true });
   }
   const pantry = built.items.filter((i) => i.buy.kind === "pantry");
   if (pantry.length) {
@@ -259,10 +326,10 @@ export function PackageScreen(): ReactElement {
     const merged = combineRecipes(planned.map((p) => p.recipe));
     const list = buildShoppingList(merged, calculateRecipe(merged, engine.db), engine.db, engine.yields, settings.packages);
     const cooked = planned.map((p) => {
-      const data = analyse(p.recipe, engine, settings, undefined);
+      const data = analyse(p.recipe, engine, settings, p.targets);
       return { p, data, perMeal: perPortionOf(data.calc) };
     });
-    return { planned, items: list.items, cooked };
+    return { planned, items: list.items, cooked, extras: selection.extras ?? [] };
   }, [engine, selection, recipes, settings]);
 
   const [pdf, setPdf] = useState<File | "failed" | null>(null);
@@ -282,7 +349,7 @@ export function PackageScreen(): ReactElement {
     [
       `Meal prep: ${built.planned.length} ${built.planned.length === 1 ? "recipe" : "recipes"}`,
       "",
-      listText(built.planned, built.items),
+      listText(built.planned, built.items, selection),
       ...built.cooked.flatMap(({ p, data, perMeal }) => ["", "────────", "", cookText(data, perMeal, p.stepNotes)]),
     ].join("\n");
   const toBuy = built.items.filter((i) => i.buy.kind !== "pantry");
@@ -322,6 +389,8 @@ export function PackageScreen(): ReactElement {
               </div>
             );
           })}
+          {(built.extras ?? []).length > 0 && <div className="list-head">Extras</div>}
+          {(built.extras ?? []).map((x) => <div key={x.id} className="row"><span className="row__label">☐ {x.text}</span></div>)}
           {pantry.length > 0 && <div className="list-head">Check you have these</div>}
           {pantry.map((item) => <div key={item.key} className="row"><span className="row__label">☐ {item.name}</span><span className="row__value">{buyText(item)}</span></div>)}
         </div>

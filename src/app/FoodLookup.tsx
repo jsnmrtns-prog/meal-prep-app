@@ -56,7 +56,7 @@ export function FoodSearchScreen(): ReactElement {
                   ? `${f.per100g.kcal} kcal · P ${f.per100g.protein} · C ${f.per100g.carbs} · F ${f.per100g.fat} per 100 g`
                   : "Incomplete USDA record (no calories); not usable in recipes"}
                 {" · "}
-                {f.dataset === "foundation" ? "Foundation" : "SR Legacy"}
+                {f.dataset === "foundation" ? "Foundation" : f.dataset === "branded" ? "Branded (label)" : "SR Legacy"}
               </span>
             </a>
           ))}
@@ -83,7 +83,7 @@ function FoodDetail({ food }: { food: Food }): ReactElement {
       <a className="back-link" href="#/foods">‹ Food lookup</a>
       <h2 className="food-title">{food.description}</h2>
       <p className="lead">
-        {food.dataset === "foundation" ? "USDA Foundation Foods" : "USDA SR Legacy"} · FDC ID {food.fdcId} · {food.category}
+        {food.dataset === "foundation" ? "USDA Foundation Foods" : food.dataset === "branded" ? "USDA Branded Foods (label)" : "USDA SR Legacy"} · FDC ID {food.fdcId} · {food.category}
       </p>
       {!food.usableForMacros && (
         <p className="warning">This USDA record is incomplete (missing calories or a macro), so recipes can't use it.</p>
