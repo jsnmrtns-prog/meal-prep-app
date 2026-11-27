@@ -170,7 +170,7 @@ export function RecipeEditorScreen({ id }: { id: string | null }): ReactElement 
   const check = useMemo(() => {
     if (!engine || problems.length > 0) return null;
     try {
-      const data = analyse(prepared(toSave, settings).recipe, engine, settings);
+      const data = analyse(prepared(toSave, settings, engine.db).recipe, engine, settings);
       return { data, error: null };
     } catch (e) {
       return { data: null, error: e instanceof RecipeInputError || e instanceof Error ? e.message : String(e) };

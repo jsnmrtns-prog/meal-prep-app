@@ -126,8 +126,16 @@ export type OptimizeResult =
 
 // ---------- lever assignment ----------
 
+/** A sauce, dressing or topping section: its ingredients stay in the recipe's proportions and amount per meal. */
+export const SAUCE_GROUP = /\b(?:sauce|dressing|ranch|dip|marinade|glaze|drizzle|topping|toppings|salsa|aioli|tzatziki|crema|gravy|pesto|vinaigrette|slaw|spread|mayo|chimichurri)\b/i;
+
 export function leverFor(line: IngredientLine, calcLine: { grams: number; nutrients: { kcal: number | null; protein: number | null } }): LineLever {
   if (!(calcLine.grams > 0)) return "fixed";
+  // Greek yogurt in the ranch is part of the sauce, not a protein to pile on: more of it
+  // only makes more sauce, and the steps say how much sauce each meal gets.
+  if (line.group && SAUCE_GROUP.test(line.group)) return "fixed";
+  // The bit of bacon grease left in the pan stays the bit the steps say, whatever else changes.
+  if (/\b(?:grease|drippings)\b/i.test(line.name)) return "fixed";
   if (line.role === "protein") return "protein";
   if (line.role === "carb") return "carb";
   if (line.role === "fat") return "fat";

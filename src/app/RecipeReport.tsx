@@ -3,6 +3,8 @@ import type { Block, Run } from "./packagePdf.ts";
 import {
   BIG_CHANGE,
   applyPreferences,
+  fitSauceToSteps,
+  type FoodDb,
   auditRecipe,
   buildShoppingList,
   calculateRecipe,
@@ -59,14 +61,26 @@ export function analyse(recipe: Recipe, { db, yields }: Engine, settings: Settin
   return { recipe, calc, report, shopping, portioning };
 }
 
-export function prepared(recipe: Recipe, settings: Settings): { recipe: Recipe; changes: PreferenceChange[] } {
-  return applyPreferences(recipe, settings.profile.preferences);
+export function prepared(recipe: Recipe, settings: Settings, db?: FoodDb): { recipe: Recipe; changes: PreferenceChange[] } {
+  const p = applyPreferences(recipe, settings.profile.preferences);
+  if (!db) return p;
+  // Make only the sauce the steps use, so the numbers and the shopping list match what's eaten.
+  const fit = fitSauceToSteps(p.recipe, db);
+  const notes: PreferenceChange[] = fit.fits.map((f) => ({
+    lineId: fit.recipe.lines.find((l) => l.group === f.group)!.id,
+    ingredient: f.group,
+    preference: "Only the sauce you eat",
+    action: "reduced",
+    detail: `The steps give each serving ${Math.round(f.perServingGrams)} g, so the app makes ${Math.round(f.keptGrams)} g instead of the full ${Math.round(f.madeGrams)} g batch. The macros count only the sauce that's eaten.`,
+    needsAttention: false,
+  }));
+  return { recipe: fit.recipe, changes: [...p.changes, ...notes] };
 }
 
 /** Status and per-serving values for a library row; null while loading or if it can't be calculated. */
 export function quickSummary(recipe: Recipe, engine: Engine, settings: Settings): { status: RecipeStatus; kcal: number; protein: number; carbs: number; fat: number } | null {
   try {
-    const c = analyse(prepared(recipe, settings).recipe, engine, settings);
+    const c = analyse(prepared(recipe, settings, engine.db).recipe, engine, settings);
     const pp = c.calc.perPortion;
     return { status: c.report.status, kcal: pp.kcal.value, protein: pp.protein.value, carbs: pp.carbs.value, fat: pp.fat.value };
   } catch {
@@ -87,11 +101,13 @@ function amountText(n: number): string {
 }
 
 const UNIT_TEXT: Record<string, string> = { tsp: "tsp", tbsp: "Tbsp", cup: "cup", fl_oz: "fl oz", ml: "mL", l: "L" };
+/** "1 cup", "4½ cups". */
+const unitText = (unit: string, amount: number) => (unit === "cup" && amount > 1 + 1e-9 ? "cups" : UNIT_TEXT[unit] ?? unit);
 
 /** How the recipe states an amount, e.g. "1¼ tsp", "4 large", "3 lb 4.5 oz (1489 g)". */
 function quantityText(q: Quantity, g: number): string {
   if (q.kind === "mass") return weight(g);
-  if (q.kind === "volume") return `${amountText(q.amount)} ${UNIT_TEXT[q.unit] ?? q.unit}`;
+  if (q.kind === "volume") return `${amountText(q.amount)} ${unitText(q.unit, q.amount)}`;
   const label = q.portionLabel.replace(/\s*\(.*$/, "");
   return `${amountText(q.amount)} ${label}`;
 }
@@ -232,7 +248,7 @@ export function RecipeReportScreen({ id, presetId }: { id: string; presetId: str
   const shop = useShopping();
   const onList = id ? shop.has(id) : undefined;
   const preset = presetId ? settings.presets.find((p) => p.id === presetId) ?? null : null;
-  const prep = useMemo(() => (recipe ? prepared(recipe, settings) : null), [recipe, settings]);
+  const prep = useMemo(() => (recipe && engine ? prepared(recipe, settings, engine.db) : null), [recipe, settings, engine]);
   const view = useMemo(() => {
     if (!engine || !prep) return null;
     try {
@@ -444,23 +460,41 @@ function countLabel(label: string, n: number): string {
 }
 
 /** The amount as written into a cooking step or the ingredient list. */
-function cookAmount(line: IngredientLine, g: number, inStep = false): string {
+function cookAmount(line: IngredientLine, g: number, inStep = false, dryGrams?: number): string {
   const q = line.quantity;
+  // "Cook rice (4½ cups)" would read as 4½ cups uncooked: say it's cooked, and how much dry rice makes it.
+  if (inStep && dryGrams !== undefined && dryGrams > 0) {
+    const cooked = q.kind === "volume" ? `${amountText(q.amount)} ${unitText(q.unit, q.amount)}` : g >= 100 ? `${imperial(g)} / ${grams(g)}` : grams(g);
+    const isRice = /\brice\b/i.test(line.name);
+    const cups = Math.round((dryGrams / 185) * 4) / 4;
+    return `${cooked} cooked, from about ${isRice ? `${amountText(cups)} ${cups > 1 ? "cups" : "cup"} (${imperial(dryGrams)})` : imperial(dryGrams)} uncooked`.replace(/\.0 oz/g, " oz");
+  }
   // In a step that says "cooked rice", say the amount is uncooked; the list already names it.
   const dry = inStep && /\b(?:uncooked|dry|dried)\b/i.test(line.name) && /\b(?:rice|pasta|noodles|quinoa|oats|couscous|lentils|beans)\b/i.test(line.name) ? " uncooked" : "";
   if (q.kind === "mass") return `${g >= 100 ? (inStep ? `${imperial(g)} / ${grams(g)}` : weight(g)) : grams(g)}${dry}`.replace(/\.0 oz/g, " oz");
-  if (q.kind === "volume") return `${amountText(q.amount)} ${UNIT_TEXT[q.unit] ?? q.unit}`;
+  if (q.kind === "volume") return `${amountText(q.amount)} ${unitText(q.unit, q.amount)}`;
   return `${amountText(q.amount)} ${countLabel(q.portionLabel, q.amount)}`;
 }
 
 type PerMeal = { kcal: number; protein: number; carbs: number; fat: number };
+
+/** Cooked rice and pasta lines → the dry grams that make them (from the shopping list's conversion). */
+function dryOf(data: Computed): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const p of data.shopping.purchase) {
+    const line = data.recipe.lines.find((l) => l.id === p.lineId);
+    if (line && /^(?:uncooked |dry )/.test(p.name) && !/\b(?:uncooked|dry|dried|raw)\b/i.test(line.name)) out.set(p.lineId, p.usableGrams);
+  }
+  return out;
+}
 
 /** The cooking view as plain text, for sharing. */
 export function cookText(data: Computed, perMeal: PerMeal, notes: string[] = []): string {
   const recipe = data.recipe;
   const gramsOf = new Map(data.calc.lines.map((l) => [l.lineId, l.grams]));
   const lineOf = new Map(recipe.lines.map((l) => [l.id, l]));
-  const amt = (id: string, inStep = false) => cookAmount(lineOf.get(id)!, gramsOf.get(id) ?? 0, inStep);
+  const dry = dryOf(data);
+  const amt = (id: string, inStep = false) => cookAmount(lineOf.get(id)!, gramsOf.get(id) ?? 0, inStep, inStep ? dry.get(id) : undefined);
   const steps = cookingSteps(recipe, data.portioning.portions);
   const stepText = (st: (typeof steps)[number]) =>
     st.parts.map((p) => (p.kind === "text" ? p.text : ` (${amt(p.lineId, true)})`)).join("") + (st.also.length ? ` Also: ${st.also.map((id) => `${lineOf.get(id)!.name} (${amt(id)})`).join(", ")}.` : "");
@@ -474,7 +508,7 @@ export function cookText(data: Computed, perMeal: PerMeal, notes: string[] = [])
     "",
     "Steps",
     ...steps.map((st, i) => `${i + 1}. ${stepText(st)}`),
-    ...(stepsDivide(recipe) ? [] : [`${steps.length + 1}. Divide into ${data.portioning.portions} containers, about ${weight(data.portioning.perContainerGrams)} each.`]),
+    ...(stepsDivide(recipe) ? [] : [`${steps.length + 1}. Divide into ${data.portioning.portions} containers, about ${weight(data.portioning.perContainerGrams)} each. Weigh the finished batch for exact portions.`]),
   ].join("\n");
 }
 
@@ -483,7 +517,8 @@ export function cookBlocks(data: Computed, perMeal: PerMeal, notes: string[] = [
   const recipe = data.recipe;
   const gramsOf = new Map(data.calc.lines.map((l) => [l.lineId, l.grams]));
   const lineOf = new Map(recipe.lines.map((l) => [l.id, l]));
-  const amt = (id: string, inStep = false) => cookAmount(lineOf.get(id)!, gramsOf.get(id) ?? 0, inStep);
+  const dry = dryOf(data);
+  const amt = (id: string, inStep = false) => cookAmount(lineOf.get(id)!, gramsOf.get(id) ?? 0, inStep, inStep ? dry.get(id) : undefined);
   const steps = cookingSteps(recipe, data.portioning.portions);
   const out: Block[] = [
     { t: "title", text: recipe.name },
@@ -513,6 +548,7 @@ export function CookView({ data, perMeal, notes, targets, forPrint = false }: { 
   const recipe = data.recipe;
   const gramsOf = new Map(data.calc.lines.map((l) => [l.lineId, l.grams]));
   const lineOf = new Map(recipe.lines.map((l) => [l.id, l]));
+  const dry = dryOf(data);
   const amt = (id: string) => cookAmount(lineOf.get(id)!, gramsOf.get(id) ?? 0);
   const steps = cookingSteps(recipe, data.portioning.portions);
   const s = STATUS_TEXT[data.report.status];
@@ -553,7 +589,7 @@ export function CookView({ data, perMeal, notes, targets, forPrint = false }: { 
         <ol className="steps steps--card cook__steps" data-testid="cook-steps">
           {steps.map((st, i) => (
             <li key={i}>
-              {st.parts.map((p, k) => (p.kind === "text" ? <span key={k}>{p.text}</span> : <strong key={k} className="amt"> ({cookAmount(lineOf.get(p.lineId)!, gramsOf.get(p.lineId) ?? 0, true)})</strong>))}
+              {st.parts.map((p, k) => (p.kind === "text" ? <span key={k}>{p.text}</span> : <strong key={k} className="amt"> ({cookAmount(lineOf.get(p.lineId)!, gramsOf.get(p.lineId) ?? 0, true, dry.get(p.lineId))})</strong>))}
               {st.also.length > 0 && <span className="cook__also">Also: {st.also.map((id) => `${lineOf.get(id)!.name} (${amt(id)})`).join(", ")}</span>}
             </li>
           ))}

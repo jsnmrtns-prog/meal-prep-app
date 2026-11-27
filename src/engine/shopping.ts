@@ -126,6 +126,40 @@ function packageFor(line: IngredientLine, packages: PackageEntry[]): PackageEntr
   return undefined;
 }
 
+/**
+ * Cooked rice and pasta are bought dry: the cooked grams ÷ USDA's hydration yield,
+ * on the dry record, so they add up with the other recipes' uncooked rice.
+ */
+const BOUGHT_DRY: { cooked: RegExp; dry: number; yieldId: string }[] = [
+  { cooked: /^Rice, white, long-grain, regular, (?:enriched, )?cooked|^Rice, white, long-grain, regular, cooked, enriched/i, dry: 168877, yieldId: "hydrate-rice-white-long-grain" },
+  { cooked: /^Rice, white, long-grain, regular, (?:unenriched, )?cooked|^Rice, white, long-grain, regular, cooked, unenriched/i, dry: 169756, yieldId: "hydrate-rice-white-long-grain" },
+  { cooked: /^Rice, brown, long-grain, cooked/i, dry: 169703, yieldId: "hydrate-rice-brown-long-grain" },
+  { cooked: /^Pasta, cooked, enriched/i, dry: 169736, yieldId: "hydrate-pasta-enriched" },
+  { cooked: /^Pasta, cooked, unenriched/i, dry: 168927, yieldId: "hydrate-pasta-enriched" },
+];
+
+/** The line as it's bought: cooked rice or pasta as dry, with the grams that makes. */
+function asBought(line: IngredientLine, grams: number, db: FoodDb, yields: YieldDb): { line: IngredientLine; grams: number; note: string | null } {
+  if (line.food.kind !== "usda") return { line, grams, note: null };
+  const food = db.get(line.food.fdcId);
+  const rule = BOUGHT_DRY.find((r) => r.cooked.test(food.description));
+  if (!rule) return { line, grams, note: null };
+  let percent: number;
+  try {
+    percent = yields.get(rule.yieldId).percent;
+  } catch {
+    return { line, grams, note: null };
+  }
+  const dryName = /pasta/i.test(food.description) ? "dry pasta" : /brown/i.test(food.description) ? "uncooked brown rice" : "uncooked rice";
+  const dryGrams = (grams * 100) / percent;
+  const { packageKey: _p, ...rest } = line;
+  return {
+    line: { ...rest, name: dryName, food: { kind: "usda", fdcId: rule.dry }, state: "raw" },
+    grams: dryGrams,
+    note: `${line.name}: ${Math.round(grams)} g cooked = about ${Math.round(dryGrams)} g dry (cooks to ${Math.round(percent)}%, USDA).`,
+  };
+}
+
 /** Whole packages needed; a tiny tolerance stops 2.0000000001 becoming 3. */
 export function packagesNeeded(purchaseGrams: number, packageGrams: number): number {
   return Math.max(1, Math.ceil(purchaseGrams / packageGrams - 1e-9));
@@ -140,12 +174,15 @@ export function buildShoppingList(
 ): ShoppingList {
   const purchase: PurchasePlanLine[] = [];
   const groups = new Map<string, { lines: IngredientLine[]; plans: PurchasePlanLine[] }>();
+  const dryNotes = new Map<string, string[]>();
 
-  recipe.lines.forEach((line, i) => {
+  recipe.lines.forEach((recipeLine, i) => {
     const calcLine = calc.lines[i];
-    if (!calcLine || calcLine.lineId !== line.id) throw new Error("Calculation doesn't match the recipe");
-    if (line.food.kind === "builtin" && line.food.id === "water") return; // tap water isn't shopped for
-    const plan = purchasePlanLine(line, calcLine.grams, yields);
+    if (!calcLine || calcLine.lineId !== recipeLine.id) throw new Error("Calculation doesn't match the recipe");
+    if (recipeLine.food.kind === "builtin" && recipeLine.food.id === "water") return; // tap water isn't shopped for
+    const bought = asBought(recipeLine, calcLine.grams, db, yields);
+    const line = bought.line;
+    const plan = purchasePlanLine(line, bought.grams, yields);
     purchase.push(plan);
     // Lines for the same food with the same package rule become one shopping item.
     const pkg = packageFor(line, packages);
@@ -154,6 +191,7 @@ export function buildShoppingList(
     g.lines.push(line);
     g.plans.push(plan);
     groups.set(key, g);
+    if (bought.note) dryNotes.set(key, [...(dryNotes.get(key) ?? []), bought.note]);
   });
 
   const items: ShoppingItem[] = [];
@@ -162,9 +200,17 @@ export function buildShoppingList(
     const usableGrams = plans.reduce((s, p) => s + p.usableGrams, 0);
     const purchaseGrams = plans.reduce((s, p) => s + p.purchaseGrams, 0);
     const pkg = packageFor(first, packages);
-    const notes: string[] = [];
+    const notes: string[] = [...(dryNotes.get(key) ?? [])];
     let buy: ShoppingItem["buy"];
-    if (pkg && pkg.rule.kind === "package") {
+    // Counted pieces of a food the nutrition counts cooked (bacon slices): buy the same number of slices.
+    const counted = lines.every((l) => l.quantity.kind === "count") && new Set(lines.map((l) => (l.quantity as { portionLabel: string }).portionLabel)).size === 1;
+    const cookedFood = first.food.kind === "usda" && /\bcooked\b/i.test(db.get(first.food.fdcId).description);
+    if (counted && cookedFood && !pkg) {
+      const label = (first.quantity as { portionLabel: string }).portionLabel.replace(/\s+cooked$/i, "").replace(/\s*\(.*$/, "");
+      const count = lines.reduce((s, l) => s + l.quantity.amount, 0);
+      buy = { kind: "each", label, count: Math.ceil(count - 1e-9), eachGrams: usableGrams / count, verified: false };
+      notes.push(`Counted by the ${label}: buy at least ${Math.ceil(count - 1e-9)} ${label}s.`);
+    } else if (pkg && pkg.rule.kind === "package") {
       const size = quantityGrams(pkg.rule.size, first, db);
       const count = packagesNeeded(purchaseGrams, size);
       buy = { kind: "package", label: pkg.rule.label, packageGrams: size, count, totalGrams: count * size, leftoverGrams: count * size - purchaseGrams, verified: pkg.verified };

@@ -61,5 +61,69 @@ export function applyPreferences(
       needsAttention: false,
     });
   }
-  return { recipe: { ...recipe, lines }, changes };
+  // An ingredient you leave out shouldn't still be in the steps ("garnish with the green onions").
+  const excluded = preferences.filter((p) => p.mode === "exclude");
+  const steps = recipe.steps.map((st) => {
+    let text = st.text;
+    for (const pref of excluded) {
+      const next = withoutIngredient(text, pref.matches, pref.unless ?? []);
+      if (next !== text) {
+        text = next;
+        if (!changes.some((c) => c.preference === pref.label)) {
+          changes.push({ lineId: "", ingredient: pref.matches[0] ?? pref.label, preference: pref.label, action: "removed", detail: "Left out of the steps", needsAttention: false });
+        }
+      }
+    }
+    return text === st.text ? st : { ...st, text };
+  });
+  return { recipe: { ...recipe, lines, steps }, changes };
+}
+
+const VERB_AFTER = /^(?:saut|cook|stir|mix|toss|serve|combine|set|let|simmer|fry|bake|blend|heat|season|add|top|garnish|enjoy|transfer|place|pour|sprinkle|divide)/i;
+
+/**
+ * The step without an ingredient: taken out of a list ("chives, chopped cilantro, lime" →
+ * "chives, lime"), or the whole sentence dropped when it's only about that ingredient
+ * ("Garnish with the greens of the green onions.").
+ */
+export function withoutIngredient(text: string, terms: string[], unless: string[] = []): string {
+  const sorted = [...terms].sort((a, b) => b.length - a.length).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (sorted.length === 0) return text;
+  const term = `(?:${sorted.join("|")})`;
+  const P = `(?:(?:the )?(?:whites?|greens?|tops?|bottoms?|white parts?|green parts?) of (?:the )?)?(?:(?:some|a little|a handful of|a pinch of|a sprinkle of|fresh(?:ly)?|finely|roughly|thinly|coarsely)\\s+)*(?:\\(optional\\)\\s*)?(?:chopped |minced |sliced |diced |torn |grated |fresh )?${term}(?:\\s*\\([^)]*\\))?`;
+  const has = new RegExp(`\\b${term}\\b`, "i");
+  const blocked = (t: string) => unless.some((u) => t.toLowerCase().includes(u.toLowerCase()));
+  const sentences = text.split(/(?<=[.!?])\s+/);
+  const out: string[] = [];
+  for (const sentence of sentences) {
+    if (!has.test(sentence) || blocked(sentence)) {
+      out.push(sentence);
+      continue;
+    }
+    let s = sentence;
+    let removed = false;
+    const tryRemove = (re: RegExp, by: string | ((...m: string[]) => string)) => {
+      const next = s.replace(re, by as string);
+      if (next !== s) {
+        s = next;
+        removed = true;
+      }
+    };
+    // ", chopped cilantro," / ", and cilantro." in a list
+    tryRemove(new RegExp(`,\\s*(?:and\\s+)?${P}(?=\\s*(?:[,.;:)!]|$|\\s+and\\b))`, "gi"), "");
+    // "onion powder, chives and chopped cilantro" → "onion powder and chives"
+    tryRemove(new RegExp(`,\\s*([^,]+?)\\s+(?:and|&)\\s+${P}\\b`, "gi"), " and $1");
+    // "arugula and cilantro"
+    tryRemove(new RegExp(`\\s+(?:and|&)\\s+${P}\\b`, "gi"), "");
+    // "cilantro, salt" / "cilantro and lime" (not "the green onions and sauté")
+    tryRemove(new RegExp(`\\b${P}\\s*(?:,\\s*|\\s+(?:and|&)\\s+)(?=([a-z]+))`, "gi"), (m: string, next: string) => (VERB_AFTER.test(next) ? m : ""));
+    // Not in a list: drop the sentence only when it's short or only about this ingredient; else take out just the words.
+    if (!removed && (sentence.split(/\s+/).length > 9 || /,/.test(sentence))) {
+      tryRemove(new RegExp(`(?:,\\s*|\\s+(?:and|&)\\s+)?${P}`, "i"), "");
+    }
+    if (!removed || has.test(s) || /^\W*(?:add|garnish(?: with)?|sprinkle(?: with)?|top(?: with)?|stir in|toss in|mix in|serve with|finish with)\W*(?:and\b.*)?$/i.test(s.trim())) continue; // only about it: drop the sentence
+    out.push(s.replace(/\s{2,}/g, " ").replace(/\s+([,.;])/g, "$1").replace(/,\s*,/g, ","));
+  }
+  const result = out.join(" ").trim();
+  return result || "Skip this step: it's only for an ingredient you leave out.";
 }

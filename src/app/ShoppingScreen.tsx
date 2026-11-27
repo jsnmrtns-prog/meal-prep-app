@@ -65,7 +65,7 @@ export function plannedRecipes(selection: ShoppingSelection, recipes: { id: stri
   return selection.entries.flatMap((e) => {
     const saved = recipes.find((r) => r.id === e.recipeId);
     if (!saved) return [];
-    const base = prepared(saved.recipe, settings).recipe;
+    const base = prepared(saved.recipe, settings, engine.db).recipe;
     const preset = e.presetId ? settings.presets.find((p) => p.id === e.presetId) : undefined;
     if (!preset) return [{ recipeId: saved.id, name: saved.recipe.name, planLabel: "Original amounts", containers: base.portions, recipe: base, note: null, stepNotes: [] }];
     try {
@@ -74,8 +74,11 @@ export function plannedRecipes(selection: ShoppingSelection, recipes: { id: stri
       const picked = e.option ? (r.ok ? r.alternatives : r.options).find((o) => o.title === e.option) : undefined;
       const plan = picked?.plan ?? (r.ok ? r.plan : r.options.find((o) => o.keepsTargets)?.plan);
       if (plan) {
-        const note = picked ? `Uses the option "${picked.title}", as on the recipe page.` : r.ok ? null : `Uses the option "${r.options.find((o) => o.plan === plan)?.title}" to meet the plan.`;
-        return [{ recipeId: saved.id, name: saved.recipe.name, planLabel: `${preset.kcal} kcal`, containers: plan.recipe.portions, recipe: plan.recipe, note, stepNotes: plan.stepNotes.filter((n) => !/^Divide into /.test(n)) }];
+        const note = picked ? `Uses the option "${picked.title}", as on the recipe page${plan.preset.kcal !== preset.kcal ? ` (your plan is ${preset.kcal} kcal)` : ""}.` : r.ok ? null : `Uses the option "${r.options.find((o) => o.plan === plan)?.title}" to meet the plan.`;
+        // An option can change the calories for this recipe ("Change to 870 kcal per meal"): say so.
+        const kcal = plan.preset.kcal;
+        const planLabel = `${kcal} kcal`;
+        return [{ recipeId: saved.id, name: saved.recipe.name, planLabel, containers: plan.recipe.portions, recipe: plan.recipe, note, stepNotes: plan.stepNotes.filter((n) => !/^Divide into /.test(n)) }];
       }
       return [{ recipeId: saved.id, name: saved.recipe.name, planLabel: "Original amounts", containers: base.portions, recipe: base, note: `Can't meet the ${preset.kcal} kcal plan, so the original amounts are used.`, stepNotes: [] }];
     } catch {
@@ -217,7 +220,7 @@ type Built = { planned: Planned[]; items: ShoppingItem[]; cooked: { p: Planned; 
 /** The package as PDF blocks: what's being prepped, the shopping list, then one recipe per page. */
 function packageBlocks(built: Built): Block[] {
   const out: Block[] = [{ t: "title", text: "Meal prep" }, { t: "heading", text: "Prepping" }];
-  for (const p of built.planned) out.push({ t: "row", left: p.name, right: `${p.containers} containers`, sub: p.planLabel !== "Original amounts" ? `${p.planLabel} each` : undefined });
+  for (const p of built.planned) out.push({ t: "row", left: p.name, right: `${p.containers} containers`, sub: [p.planLabel !== "Original amounts" ? `${p.planLabel} each` : null, p.note].filter(Boolean).join(" · ") || undefined });
   out.push({ t: "heading", text: "Shopping list" });
   let last = "";
   for (const item of built.items.filter((i) => i.buy.kind !== "pantry")) {
@@ -295,7 +298,7 @@ export function PackageScreen(): ReactElement {
         <h2 className="package__title">Prepping</h2>
         <div className="card">
           {built.planned.map((p) => (
-            <div key={p.recipeId} className="row"><span className="row__label">{p.name}<span className="row__sub">{p.containers} containers{p.planLabel !== "Original amounts" ? ` · ${p.planLabel} each` : ""}</span></span></div>
+            <div key={p.recipeId} className="row"><span className="row__label">{p.name}<span className="row__sub">{p.containers} containers{p.planLabel !== "Original amounts" ? ` · ${p.planLabel} each` : ""}{p.note ? ` · ${p.note}` : ""}</span></span></div>
           ))}
         </div>
       </section>

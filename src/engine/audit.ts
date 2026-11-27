@@ -369,7 +369,16 @@ const WORD_ALIASES: Record<string, string[]> = {
  */
 export function stepMentionsLine(stepText: string, name: string, group?: string | null): boolean {
   const words = significantWords(name);
-  if (words.some((w) => mentions(stepText, w) || (WORD_ALIASES[w] ?? []).some((a) => mentions(stepText, a)))) return true;
+  const lower = ` ${stepText.toLowerCase().replace(/[^a-z0-9%]+/g, " ")} `;
+  // A bell pepper isn't the "cracked pepper" or "salt and pepper" of the seasoning.
+  if (/\b(?:bell|sweet)\s+peppers?\b|\b(?:red|green|yellow|orange)\s+(?:bell\s+)?peppers?\b/i.test(name)) {
+    const hit = words.filter((w) => w !== "pepper" && w !== "peppers" && w !== "bell" && w !== "sweet").some((w) => mentions(stepText, w))
+      || /\b(?:bell|sweet|red|green|yellow|orange) peppers?\b|\bpeppers\b/.test(lower);
+    if (hit) return true;
+    if (!group) return false;
+  } else if (words.some((w) => mentions(stepText, w) || (WORD_ALIASES[w] ?? []).some((a) => mentions(stepText, a)))) return true;
+  // "heat the oil": the cooking oil, not "sesame oil".
+  if (/\b(?:olive|vegetable|avocado|canola|cooking|sunflower|rapeseed)\s+oil\b|^oil$/i.test(name.trim()) && /(?<!sesame|chili|chilli|coconut|truffle|peanut|fish|toasted) oil /.test(lower)) return true;
   if (!group) return false;
   const g = significantWords(group);
   if (g.length === 0) return false;

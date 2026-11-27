@@ -51,7 +51,7 @@ export function amountSteps(recipe: Recipe): Map<string, number | null> {
 const WORD = /[A-Za-zÀ-ÿ0-9%']+(?:-[A-Za-zÀ-ÿ]+)*/g;
 
 /** Where in the step text the ingredient is named: [start, end) of the run of its words, avoiding spans already taken. */
-const QUALIFIER = /^(?:black|white|red|green|yellow|orange|bell|sweet|brown|cayenne|chili|chilli|sesame|olive|coconut|peanut|soy|fish|hot|lemon|lime|garlic|onion|chicken|beef|turkey|pork)$/i;
+const QUALIFIER = /^(?:black|white|red|green|yellow|orange|bell|sweet|brown|cayenne|chili|chilli|sesame|olive|coconut|peanut|soy|fish|hot|lemon|lime|garlic|onion|chicken|beef|turkey|pork|cracked|ground|crushed|freshly|avocado|canola|vegetable|truffle)$/i;
 
 /** strict: the run must hold every distinctive word of the name ("bell pepper", not just "pepper"). */
 function mentionPass(text: string, name: string, taken: [number, number][], strict: boolean): [number, number] | null {
@@ -62,7 +62,9 @@ function mentionPass(text: string, name: string, taken: [number, number][], stri
   const same = (w: string) => nameWords.has(w.toLowerCase()) || nameWords.has(w.toLowerCase().replace(/(?:es|s)$/, ""));
   const free = (a: number, b: number) => !taken.some(([x, y]) => a < y && b > x);
   for (let i = 0; i < words.length; i++) {
-    if (!same(words[i]![0]) || !stepMentionsLine(words[i]![0], name)) continue;
+    const before = words[i - 1];
+    const pair = before ? text.slice(before.index!, words[i]!.index! + words[i]![0].length) : words[i]![0];
+    if (!same(words[i]![0]) || !(stepMentionsLine(words[i]![0], name) || stepMentionsLine(pair, name))) continue;
     // Back up and run forward over the ingredient's own words ("sauce" → "soy sauce").
     let s0 = i;
     while (s0 > 0 && same(words[s0 - 1]![0]) && text.slice(words[s0 - 1]!.index! + words[s0 - 1]![0].length, words[s0]!.index!).trim() === "") s0--;
@@ -93,7 +95,8 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions): Cook
   return recipe.steps.map((step, si) => {
     const n = si + 1;
     // "Divide into 5 portions" follows the plan's number of containers.
-    const text = step.text.replace(DIVIDE, (_m, a: string, num: string, b: string) => `${a}${num === String(containers) ? num : String(containers)}${b}`);
+    // The container weights are a forecast; weighing the cooked batch makes the split exact.
+    const text = step.text.replace(DIVIDE, (_m, a: string, num: string, b: string) => `${a}${num === String(containers) ? num : String(containers)}${b} (weigh the finished batch and split it evenly)`);
     // Longer names first, so "egg whites" claims its words before "eggs".
     const here = recipe.lines.filter((l) => where.get(l.id) === n).sort((a, b) => b.name.split(/\s+/).length - a.name.split(/\s+/).length);
     const inserts: { at: number; lineId: string }[] = [];

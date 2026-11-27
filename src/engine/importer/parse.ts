@@ -884,6 +884,8 @@ function splitList(text: string): string[] | null {
   const items = body.replace(/^(?:garnish(?:ed)?(?: with)?|top(?:ped)? with|serve with)\s+/i, "").split(/\s*,\s*|\s*&\s*|\s*\+\s*|\s+and\s+/i).map((x) => x.trim()).filter(Boolean);
   // "Fresh Parsley, chopped": the part after the comma is how it's prepared, not another food.
   if (items.slice(1).some((x) => new RegExp(`^(?:(?:${PREP_TAIL}|finely|roughly|thinly|freshly|to serve|optional)\\s*)+$`, "i").test(x))) return null;
+  // "Green onions, split up white and green parts": how it's used, not more foods.
+  if (items.slice(1).some((x) => /^(?:split(?: up)?|divided|separated|white|green|whites|greens|(?:white|green|light green|dark green) parts?|parts|tops|bulbs)$/i.test(x))) return null;
   if (items.length < 2 || items.length > 10 || items.some((x) => x.split(/\s+/).length > 3 || /^[a-z]+ly$/i.test(x))) return null;
   return items.map((x) => `${vague ? `${vague[1]} ` : ""}${x}${taste ? ` ${taste[0].replace(/^,?\s*/, "")}` : ""}`);
 }
@@ -1243,6 +1245,11 @@ export function parseRecipeText(text: string): ParsedRecipe {
         const prevLast = stripBullet(prev?.text ?? "").replace(/\([^)]*\)?/g, " ").trim().split(/\s+/).at(-1) ?? "";
         const prevComplete = COMPLETE_FOOD.test(prevLast);
         const finishesName = prev && !bulleted(rawLine) && !looksLikeIngredient(line) && bareName.split(/\s+/).length <= 2 && CONTINUES_NAME.test(bareName) && (!prevComplete || /^(?:powder|flakes|seeds|sauce|juice|paste|salt|oil|cheese|milk|cream)\b/i.test(bareName)) && AMOUNT_START.test(stripBullet(prev.text)) && !afterBlank;
+        // "Green onions, split up" / "white and green parts": a lower-case line under an unmeasured one carries on its words.
+        if (prev && !bulleted(rawLine) && /^[a-z]/.test(bare) && !looksLikeIngredient(line) && !AMOUNT_START.test(stripBullet(prev.text)) && !afterBlank && /,\s*[a-z ]+$/i.test(prev.text)) {
+          prev.text = `${prev.text.trim()} ${bare}`;
+          continue;
+        }
         // "Optional Pasta Water if the": a new (optional) ingredient, even without a bullet.
         if (/^optional\b/i.test(bare) && prev) {
           ingredientLines.push({ text: line, group, joined: false, bulleted: true });
@@ -1251,6 +1258,16 @@ export function parseRecipeText(text: string): ParsedRecipe {
         // In a bulleted list, a short Title Case line with no bullet and no amount, under a line that's
         // already a whole ingredient, heads a new section ("Pasta" above "Creamy Tomato Alfredo Sauce").
         const words = bareName.split(/\s+/);
+        // An unbulleted list written in lower case ("16 slices center cut bacon"): a short Title Case line
+        // followed by another measured ingredient is a section name ("Seasoning", "Rice").
+        const lowerList = !!prev && !prev.bulleted && /^[a-z]/.test(prevLast) && !WRAP_END.test(prev.text) && !unbalanced(prev.text) && AMOUNT_START.test(stripBullet(prev.text));
+        const nextOne = nextLine(li);
+        if (lowerList && !bulleted(rawLine) && !looksLikeIngredient(line) && !/[\d½¼¾⅓⅔⅛]/.test(bare) && words.length <= 4 && words.every((w) => /^[A-Z&]/.test(w) || w.length <= 3) &&
+          !/[,.;:/]/.test(bare) && nextOne !== undefined && AMOUNT_START.test(stripBullet(nextOne.trim()))) {
+          group = cleanHeader(bare.replace(/\s*[–-]+\s*$/, ""));
+          groupNames.add(normName(group));
+          continue;
+        }
         if (prev?.bulleted && !bulleted(rawLine) && !finishesName && prevComplete && !looksLikeIngredient(line) && !/[\d½¼¾⅓⅔⅛]/.test(bare) &&
           !/^(?:powder|flakes|seeds|juice|sauce|paste|oil|leaves|cheese|milk|cream)\b|\b(?:per|juice of|zest of)\b/i.test(bare) && !WRAP_END.test(prev.text) && !unbalanced(prev.text) &&
           words.length <= 4 && words.every((w) => /^[A-Z&]/.test(w) || w.length <= 3) && !/[,.;:/]/.test(bare) && !/^(?:and|or|with|\+|&)\s/i.test(bare) &&
@@ -1348,6 +1365,15 @@ export function parseRecipeText(text: string): ParsedRecipe {
     });
   });
   const ingredients = tidyUnmeasured(expandSubRecipes(expanded).map(suggestAmount), notes, servings);
+  // "Remove most of the grease, leaving a bit for flavor": that bit is eaten, so it's counted (1 tsp).
+  const keepsGrease = steps.some((st) => /\bleav(?:e|ing)\s+(?:a (?:bit|little|tablespoon|teaspoon|splash)|some|about \d[^.,]*|just enough|a thin layer)\b[^.]*?(?:grease|fat|drippings)|(?:grease|fat|drippings)[^.]*?\bleav(?:e|ing)\s+(?:a (?:bit|little)|some|about \d[^.,]*|just enough)\b/i.test(st));
+  const bacon = ingredients.find((i) => /\bbacon\b/i.test(i.name) && !/\b(?:grease|fat|drippings)\b/i.test(i.name));
+  if (keepsGrease && bacon && !ingredients.some((i) => /\b(?:grease|drippings)\b|\bbacon fat\b/i.test(i.name))) {
+    const g = parseIngredientLine("4.5 g bacon grease", bacon.group);
+    g.name = "bacon grease (left in the pan)";
+    g.flags.push({ code: "suggested", severity: "check", message: "The steps leave some bacon grease in the pan: counted as about 1 tsp (4.5 g)." });
+    ingredients.splice(ingredients.indexOf(bacon) + 1, 0, g);
+  }
 
   const flags: ImportFlag[] = [];
   if (!title) flags.push({ code: "no_title", severity: "fix", message: "No recipe name found: enter one." });

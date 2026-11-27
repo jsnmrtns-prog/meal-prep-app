@@ -30,6 +30,31 @@ const SYNONYMS: [RegExp, string][] = [
   [/(?<!(?:peanut|almond|nut|cashew|seed|apple|cocoa|shea) )\b(?:reduced[- ]fat|light|lite|low[- ]fat|half[- ]fat) butter\b/i, "butter light stick with salt"],
   [/\bsesame seeds?\b/i, "seeds sesame seeds whole dried"],
   [/^(?!.*\bcooked\b).*\b(?:mixed frozen|frozen mixed|stir[- ]fry|mixed) (?:vegetables|veggies|veg)\b/i, "vegetables mixed frozen unprepared"],
+  // Staples USDA files under a different word, checked against the USDA list (2026-11-27):
+  // a wrong match here silently changes the macros, so the plain kitchen meaning wins.
+  [/^(?!.*\b(?:brown|wild|cauliflower|black|red|arborio|sushi|(?<!un)cooked)\b).*\b(?:uncooked|raw|dry|dried)\b.*\brice\b/i, "rice white long-grain regular raw enriched"],
+  [/\b(?:rolled|old[- ]fashioned|quick|quick[- ]cooking|instant|steel[- ]cut)? ?oats\b|\boatmeal\b(?!.*cookie)/i, "oats"],
+  [/\bcenter[- ]cut bacon\b/i, "pork cured bacon cooked restaurant"],
+  [/\braw bacon\b|\bbacon, raw\b/i, "pork cured bacon unprepared"],
+  [/^(?!.*\b(?:turkey|canadian|bits|grease|fat|drippings|imitation|meatless|vegan|raw|center[- ]cut)\b).*\bbacon\b/i, "pork cured bacon pre-sliced cooked pan-fried"],
+  [/\bbacon (?:grease|fat|drippings)\b/i, "pork bacon rendered fat cooked"],
+  [/^(?!.*\b(?:breaded|frozen|fried|nuggets?|crispy)\b).*\bchicken (?:breast )?(?:tenders|tenderloins?|strips)\b/i, "chicken breast boneless skinless raw"],
+  [/^(?!.*\b(?:powder|powdered|dried|dry|whole)\b).*\bbuttermilk\b/i, "buttermilk low fat"],
+  [/^(?!.*\b(?:light|lite|reduced[- ]fat|low[- ]fat|fat[- ]free|nonfat|non[- ]fat)\b).*\bsour cream\b/i, "cream sour full fat"],
+  [/^(?!.*\b(?:light|lite|reduced[- ]fat|low[- ]fat|fat[- ]free|nonfat|vegan|tofu|olive oil)\b).*\b(?:mayo|mayonnaise)\b/i, "salad dressing mayonnaise regular"],
+  [/\b(?:light|lite|reduced[- ]fat|low[- ]fat|neufchatel)\b.*\bcream cheese\b|\bneufchatel\b/i, "cheese cream low fat"],
+  [/\b(?:fat[- ]free|nonfat)\b.*\bcream cheese\b/i, "cheese cream fat free"],
+  [/^(?!.*\bcream(?:ed|[- ]style)?\b).*\b(?:canned (?:sweet )?corn|corn,? canned|can(?:ned)? (?:of )?(?:sweet ?)?corn)\b/i, "corn sweet yellow canned whole kernel drained solids"],
+  [/\bfrozen (?:green )?peas\b|\bpeas,? frozen\b/i, "peas green frozen unprepared"],
+  [/^(?!.*\b(?:sweet|chips?|fries|pancakes?|salad|mashed|instant|flakes|starch)\b).*\b(?:russet |yukon gold |red |white |gold |baby )?potato(?:es)?\b/i, "potatoes flesh and skin raw"],
+  [/^(?!.*\b(?:jam|jelly|syrup|topping|preserves|dried|freeze[- ]dried)\b).*\bstrawberr(?:y|ies)\b/i, "strawberries raw"],
+  [/\bcorn tortillas?\b/i, "tortillas ready-to-bake or -fry corn"],
+  [/\b(?:powdered|powder(?:ed)?) peanut butter\b|\bpeanut butter powder\b|\bpb2\b|\bpb fit\b/i, "peanut flour low fat"],
+  [/\bchia(?: seeds?)?\b/i, "seeds chia seeds dried"],
+  [/\bchocolate chips?\b|\bchocolate morsels\b/i, "candies semisweet chocolate"],
+  [/\b(?:light|lite|reduced[- ]fat|low[- ]fat)\b.*\branch dressing\b/i, "salad dressing ranch dressing reduced fat"],
+  [/\b(?:fat[- ]free|nonfat)\b.*\branch dressing\b/i, "salad dressing ranch dressing fat-free"],
+  [/^(?!.*\b(?:soy|pea|plant|vegan|casein|egg)\b).*\bprotein powder\b/i, "beverages protein powder whey based"],
   // Names cookbooks use that USDA files under another word.
   [/\btamari\b/i, "soy sauce made from soy tamari"],
   [/^(?!.*\bbaby\b).*\bzucchini\b/i, "squash summer zucchini includes skin raw"],
@@ -60,7 +85,7 @@ const SYNONYMS: [RegExp, string][] = [
   [/\bandouille\b|\bsmoked sausage\b/i, "sausage smoked link sausage pork"],
   [/\bturkey rashers?\b|\bturkey bacon\b/i, "bacon turkey unprepared"],
   [/\b(?:wholemeal|whole wheat|wholewheat) (?:tortillas?|wraps?)\b/i, "tortillas whole wheat"],
-  [/\b(?:flour |plain )?(?:tortillas?|wraps?)\b/i, "tortillas flour shelf stable"],
+  [/^(?!.*\bcorn\b).*\b(?:flour |plain )?(?:tortillas?|wraps?)\b/i, "tortillas flour shelf stable"],
   [/\bgochujang\b|\bsiracha\b|\bsriracha\b/i, "sauce hot chile sriracha"],
   [/\bgochugaru\b|\b(?:ancho|guajillo|dried) chil(?:e|i|li)e?s\b/i, "spices pepper red or cayenne"],
   [/\bsumac\b/i, "spices paprika"],
@@ -68,7 +93,7 @@ const SYNONYMS: [RegExp, string][] = [
   [/\bstrawberries\b|\bsrawberries\b/i, "strawberries raw"],
   [/\bpasta water\b|\bboiled water\b/i, "water tap drinking"],
   [/\bolive o\|?il+\b|\bolive oill\b/i, "oil olive salad or cooking"],
-  [/\bpea(?:u|nu)t butter\b/i, "peanut butter smooth style without salt"],
+  [/^(?!.*\b(?:powder|powdered|pb2)\b).*\bpea(?:u|nu)t butter\b/i, "peanut butter smooth style without salt"],
   [/\b(?:ginger powder|ground ginger|dried ginger)\b/i, "spices ginger ground"],
   [/^(?:any |regular |dairy |cow'?s )?milk(?: of choice)?$/i, "milk reduced fat fluid 2% milkfat with added vitamin a and vitamin d"],
   [/\blime wedges?\b/i, "limes raw"],
@@ -227,6 +252,7 @@ export function suggestFoods(rawName: string, db: FoodDb, limit = 6, want?: Matc
     const m = name.match(re);
     if (m) queries.push(m[0].replace(re, q));
   }
+  const synonymCount = queries.length;
   // "cornstarch/cornflour", "scallions/shallots": each name on its own, the first one first.
   const alts = name.split(/(?<=[a-z])\s*\/\s*(?=[a-z])/i);
   if (alts.length > 1) {
@@ -246,7 +272,8 @@ export function suggestFoods(rawName: string, db: FoodDb, limit = 6, want?: Matc
     for (const f of db.search(q, 40)) {
       if (!f.usableForMacros) continue;
       let score = matchScore(f.description, qTerms) - qi * 4;
-      if (NOT_WANTED.test(f.description)) score -= 40;
+      // Unless the recipe's own name asks for exactly this record (center-cut bacon → USDA's restaurant bacon, the lean cooked slice).
+      if (NOT_WANTED.test(f.description) && !(qi < synonymCount && NOT_WANTED.test(q))) score -= 40;
       // A soup or a condensed product is never what "black beans" means.
       if (/^soup\b|\bcondensed\b/i.test(f.description) && !/\b(?:soup|broth|stock|bouillon|condensed)\b/i.test(name)) score -= 20;
       if (COOKED.test(f.description) !== wantsCooked) score -= 8;
@@ -557,6 +584,18 @@ export function upgradeSavedLines(recipe: Recipe): Recipe {
     }
     // Soy sauce was once read as a carb (USDA files it with the beans): it's a sauce, kept as the recipe says.
     if (next.role === "carb" && /\bsoy sauce\b|\btamari\b|\bshoyu\b|\bmiso\b/i.test(next.name)) next = { ...next, role: "sauce" };
+    // Names once kept with the package size or the juice wording in them.
+    const cleaned = next.name.replace(/^\(\s*\d[^)]*\)\s*(?:of\s+)?/i, "").replace(/^juice (?:of|from) (?:½|1\/2|half) an? (lime|lemon|orange)$/i, "$1 juice");
+    if (cleaned !== next.name && cleaned.length >= 3) next = { ...next, name: cleaned };
+    // Foods once matched wrongly: pork bacon read as turkey bacon, "uncooked rice" read as rice bran or rice flour.
+    if (next.food.kind === "usda" && next.food.fdcId === 174592 && !/\bturkey\b/i.test(next.name)) {
+      const center = /\bcenter[- ]cut\b/i.test(next.name);
+      const q = next.quantity.kind === "count" ? { ...next.quantity, portionLabel: "slice" } : next.quantity;
+      next = { ...next, food: { kind: "usda", fdcId: center ? 749420 : 168322 }, quantity: q, assumptions: [...(next.assumptions ?? []), "Counted as cooked pork bacon (it was once matched to turkey bacon)."] };
+    }
+    if (next.food.kind === "usda" && [169713, 168898, 169714].includes(next.food.fdcId) && /\brice\b/i.test(next.name) && !/\b(?:bran|flour)\b/i.test(next.name)) {
+      next = { ...next, food: { kind: "usda", fdcId: 168877 }, assumptions: [...(next.assumptions ?? []), "Counted as uncooked white rice (it was once matched to rice bran)."] };
+    }
     if (next !== line) changed = true;
     return next;
   });
