@@ -22,7 +22,8 @@ const EMPTY: ShoppingSelection = { entries: [], checked: [] };
 export function useShopping(): {
   selection: ShoppingSelection;
   has: (recipeId: string) => ShoppingSelection["entries"][number] | undefined;
-  add: (recipeId: string, presetId: string | null) => Promise<void>;
+  add: (recipeId: string, presetId: string | null, option?: string | null) => Promise<void>;
+  setOption: (recipeId: string, option: string | null) => Promise<void>;
   remove: (recipeId: string) => Promise<void>;
   toggle: (key: string) => Promise<void>;
   clearTicks: () => Promise<void>;
@@ -35,7 +36,12 @@ export function useShopping(): {
     selection,
     has: (id) => selection.entries.find((e) => e.recipeId === id),
     // One entry per recipe: adding it again with another plan replaces the plan.
-    add: (id, presetId) => save({ ...selection, entries: [...selection.entries.filter((e) => e.recipeId !== id), { recipeId: id, presetId }] }),
+    add: (id, presetId, option = null) => save({ ...selection, entries: [...selection.entries.filter((e) => e.recipeId !== id), { recipeId: id, presetId, option }] }),
+    setOption: (id, option) => {
+      const e = selection.entries.find((x) => x.recipeId === id);
+      if (!e || (e.option ?? null) === option) return Promise.resolve();
+      return save({ ...selection, entries: selection.entries.map((x) => (x.recipeId === id ? { ...x, option } : x)) });
+    },
     remove: (id) => save({ ...selection, entries: selection.entries.filter((e) => e.recipeId !== id) }),
     toggle: (key) => save({ ...selection, checked: selection.checked.includes(key) ? selection.checked.filter((k) => k !== key) : [...selection.checked, key] }),
     clearTicks: () => save({ ...selection, checked: [] }),
@@ -64,9 +70,11 @@ export function plannedRecipes(selection: ShoppingSelection, recipes: { id: stri
     if (!preset) return [{ recipeId: saved.id, name: saved.recipe.name, planLabel: "Original amounts", containers: base.portions, recipe: base, note: null, stepNotes: [] }];
     try {
       const r = optimizeRecipe(base, preset, engine.db, { bounds: settings.bounds });
-      const plan = r.ok ? r.plan : r.options.find((o) => o.keepsTargets)?.plan;
+      // The option picked on the recipe page, so the list matches what the recipe page shows.
+      const picked = e.option ? (r.ok ? r.alternatives : r.options).find((o) => o.title === e.option) : undefined;
+      const plan = picked?.plan ?? (r.ok ? r.plan : r.options.find((o) => o.keepsTargets)?.plan);
       if (plan) {
-        const note = r.ok ? null : `Uses the option "${r.options.find((o) => o.plan === plan)?.title}" to meet the plan.`;
+        const note = picked ? `Uses the option "${picked.title}", as on the recipe page.` : r.ok ? null : `Uses the option "${r.options.find((o) => o.plan === plan)?.title}" to meet the plan.`;
         return [{ recipeId: saved.id, name: saved.recipe.name, planLabel: `${preset.kcal} kcal`, containers: plan.recipe.portions, recipe: plan.recipe, note, stepNotes: plan.stepNotes.filter((n) => !/^Divide into /.test(n)) }];
       }
       return [{ recipeId: saved.id, name: saved.recipe.name, planLabel: "Original amounts", containers: base.portions, recipe: base, note: `Can't meet the ${preset.kcal} kcal plan, so the original amounts are used.`, stepNotes: [] }];

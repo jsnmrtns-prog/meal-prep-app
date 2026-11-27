@@ -323,7 +323,11 @@ function leadingDescriptors(t: string): string {
 
 export function parseIngredientLine(rawLine: string, group: string | null = null): ParsedIngredient {
   const flags: ImportFlag[] = [];
-  const raw = leadingDescriptors(bigVolumes(stripBullet(rawLine).replace(/\s+/g, " ").trim()));
+  const raw = leadingDescriptors(bigVolumes(stripBullet(rawLine).replace(/\s+/g, " ").trim()))
+    // "1 packet (28g / 1 oz) of Ranch seasoning": the "of" after the package size.
+    .replace(/^(\S+\s+[a-z]+\s*\([^)]*\d[^)]*\))\s+of\s+/i, "$1 ")
+    // "Juice from ½ a lime"
+    .replace(/(?<!\S)([½¼¾⅓⅔]|\d+\/\d+)\s+an?\s+(?=(?:whole |large |medium |small |fresh )*(?:lime|lemon|orange)s?\b)/i, "$1 ");
   // "Juice of 1 lime": USDA gives the juice from one lime, so count limes.
   const juice = raw.replace(/\b(\d+) and (\d\/\d)\b/, "$1 $2").replace(/^(?:the\s+)?(juice (?:of|from)) half (?:a|an)\s+/i, "$1 half ").match(new RegExp(`^(?:the\\s+)?juice (?:of|from) (${NUM}|a|an|one|two|three|half)\\s+(?:whole |large |medium |small |fresh )*(lime|lemon|orange)s?\\b\\s*(?:,\\s*(.*))?$`, "i"))
     // "1 lemon, juiced", "½ lime (juiced)": the juice, not the whole fruit.
@@ -461,7 +465,7 @@ export function parseIngredientLine(rawLine: string, group: string | null = null
         break;
       }
     }
-    const pkg = unit ? null : rest.match(new RegExp(`^\\((${NUM})\\s*-?\\s*(oz|ounces?|g|grams?|lbs?|pounds?|kg)\\.?\\)\\s*`, "i"));
+    const pkg = unit ? null : rest.match(new RegExp(`^\\((${NUM})\\s*-?\\s*(oz|ounces?|g|grams?|lbs?|pounds?|kg)\\.?(?:\\s*\\/\\s*[^)]*)?\\)\\s*`, "i"));
     if (pkg) {
       const u = UNIT_WORDS[pkg[2]!.toLowerCase()];
       if (u && u.kind === "mass") packageSize = { amount: parseNumber(pkg[1]!)!, unit: u.unit };
@@ -529,7 +533,7 @@ export function parseIngredientLine(rawLine: string, group: string | null = null
       rest = rest.slice(noun[0].length).replace(/^of\s+/i, "");
       if (/^(?:can|tin)$/.test(singular(n)) && !/\bcanned\b/i.test(rest)) rest = rest.replace(/^(\(.*?\)\s*)?/, "$1canned ");
       // "1 jar (24 oz.) marinara", "1 can (14.5 oz) tomatoes"
-      const pkg = rest.match(new RegExp(`^\\((${NUM})\\s*-?\\s*(oz|ounces?|g|grams?|lbs?|pounds?|kg)\\.?\\)\\s*`, "i"));
+      const pkg = rest.match(new RegExp(`^\\((${NUM})\\s*-?\\s*(oz|ounces?|g|grams?|lbs?|pounds?|kg)\\.?(?:\\s*\\/\\s*[^)]*)?\\)\\s*`, "i"));
       if (pkg && !packageSize) {
         const u = UNIT_WORDS[pkg[2]!.toLowerCase()];
         if (u && u.kind === "mass") packageSize = { amount: parseNumber(pkg[1]!)!, unit: u.unit };

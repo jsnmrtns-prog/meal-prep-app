@@ -559,6 +559,20 @@ await check("shopping list: add recipes at a plan, they combine into one list by
   await page.goto(`${url}#/recipes/teriyaki-chicken-fried-rice/higher-850`);
   await page.getByTestId("add-to-list").getByText("Add to shopping list (850 kcal)").click();
   await page.getByTestId("add-to-list").getByText("✓ On your shopping list (850 kcal)").waitFor();
+  // An option picked on the recipe page is the plan the shopping list uses, and the page reopens on it.
+  const opts = page.getByTestId("options").locator("button.option");
+  assert.ok((await opts.count()) > 0, "the recipe has other options");
+  const optTitle = (await opts.first().locator(".option__title").textContent()).trim();
+  await opts.first().click();
+  await page.getByTestId("picked-option").getByText(`Option: ${optTitle}`).waitFor();
+  await page.goto(`${url}#/shopping`);
+  await page.getByTestId("shopping-recipes").getByText(`Uses the option "${optTitle}", as on the recipe page.`).waitFor();
+  await page.goto(`${url}#/recipes/teriyaki-chicken-fried-rice/higher-850`);
+  await page.getByTestId("picked-option").getByText(`Option: ${optTitle}`).waitFor();
+  await page.getByTestId("picked-option").getByRole("button").click();
+  await page.goto(`${url}#/shopping`);
+  await page.getByTestId("shopping-recipes").getByText("850 kcal · 6 containers", { exact: false }).waitFor();
+  assert.equal(await page.getByTestId("shopping-recipes").getByText("as on the recipe page").count(), 0);
   await page.goto(`${url}#/recipes/taco-mac-n-cheese`);
   await page.getByTestId("add-to-list").getByText("Add to shopping list (original amounts)").click();
   await page.goto(`${url}#/shopping`);

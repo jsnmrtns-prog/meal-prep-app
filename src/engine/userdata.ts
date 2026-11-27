@@ -35,7 +35,8 @@ export interface Settings {
 }
 
 export interface ShoppingSelection {
-  entries: { recipeId: string; presetId: string | null }[];
+  /** option: the title of the option picked on the recipe page (e.g. "Change to 870 kcal per meal"), so the list uses the same plan. */
+  entries: { recipeId: string; presetId: string | null; option?: string | null }[];
   /** Keys of items ticked off while shopping. */
   checked: string[];
 }
@@ -290,7 +291,7 @@ export function settingsProblems(s: unknown): string[] {
   if (typeof s.onboarded !== "boolean") e.push("Setup flag is damaged");
   if (s.shopping !== undefined) {
     const sh = s.shopping;
-    if (!isObj(sh) || !Array.isArray(sh.entries) || !sh.entries.every((x: unknown) => isObj(x) && isStr(x.recipeId) && (x.presetId === null || isStr(x.presetId))) || !isStrArr(sh.checked)) e.push("The shopping list is damaged");
+    if (!isObj(sh) || !Array.isArray(sh.entries) || !sh.entries.every((x: unknown) => isObj(x) && isStr(x.recipeId) && (x.presetId === null || isStr(x.presetId)) && (x.option === undefined || x.option === null || isStr(x.option))) || !isStrArr(sh.checked)) e.push("The shopping list is damaged");
   }
   return e;
 }

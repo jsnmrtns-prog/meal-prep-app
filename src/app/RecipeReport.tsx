@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import type { Block, Run } from "./packagePdf.ts";
 import {
   BIG_CHANGE,
@@ -229,6 +229,8 @@ export function RecipeReportScreen({ id, presetId }: { id: string; presetId: str
   const recipe = saved?.recipe;
   const { engine, error } = useEngine();
   const [choice, setChoice] = useState(-1);
+  const shop = useShopping();
+  const onList = id ? shop.has(id) : undefined;
   const preset = presetId ? settings.presets.find((p) => p.id === presetId) ?? null : null;
   const prep = useMemo(() => (recipe ? prepared(recipe, settings) : null), [recipe, settings]);
   const view = useMemo(() => {
@@ -240,10 +242,23 @@ export function RecipeReportScreen({ id, presetId }: { id: string; presetId: str
       return { kind: "error" as const, message: e instanceof Error ? e.message : String(e) };
     }
   }, [engine, prep, preset, settings]);
+  // Open on the option the shopping list uses for this recipe, if one was picked before.
+  const restored = useRef<string | null>(null);
+  useEffect(() => {
+    if (view?.kind !== "scaled") return;
+    const key = `${id}|${presetId}`;
+    if (restored.current === key) return;
+    restored.current = key;
+    const opt = onList?.presetId === presetId ? onList?.option : null;
+    const list = view.result.ok ? view.result.alternatives : view.result.options;
+    setChoice(opt ? list.findIndex((o) => o.title === opt) : -1);
+  }, [view, id, presetId, onList]);
 
   if (!saved || !recipe || !prep) return <><BackLink href="#/recipes">My Recipes</BackLink><p className="lead">Recipe not found.</p></>;
   if (presetId && !preset) return <p className="lead">Preset not found.</p>;
   if (error) return <p className="warning">Couldn't load the nutrition data: {error}</p>;
+  const listChoices = view && view.kind === "scaled" ? (view.result.ok ? view.result.alternatives : view.result.options) : [];
+  const pickedTitle = choice >= 0 ? listChoices[choice]?.title ?? null : null;
 
   const header = (
     <>
@@ -252,7 +267,7 @@ export function RecipeReportScreen({ id, presetId }: { id: string; presetId: str
       <RecipeSummaryCard recipe={saved.recipe} />
       <RecipeActions saved={saved} />
       <PresetPicker recipeId={saved.id} presetId={presetId} presets={settings.presets} />
-      <AddToList recipeId={saved.id} presetId={presetId} />
+      <AddToList recipeId={saved.id} presetId={presetId} option={pickedTitle} />
     </>
   );
   if (!view || !engine) return <>{header}<p className="lead">Calculating…</p></>;
@@ -286,6 +301,8 @@ export function RecipeReportScreen({ id, presetId }: { id: string; presetId: str
   const plan = result.ok && !picked ? result.plan : picked?.plan;
   const pick = (i: number) => {
     setChoice(i);
+    // Keep the shopping list on the same plan as this page.
+    if (onList?.presetId === presetId) void shop.setOption(saved.id, i >= 0 ? choices[i]!.title : null);
     window.scrollTo(0, 0);
   };
 
@@ -381,7 +398,7 @@ function PlanView({ plan, engine, recipe, options }: { plan: OptimizedPlan; engi
   );
 }
 
-function AddToList({ recipeId, presetId }: { recipeId: string; presetId: string | null }): ReactElement {
+function AddToList({ recipeId, presetId, option }: { recipeId: string; presetId: string | null; option: string | null }): ReactElement {
   const shop = useShopping();
   const { settings } = useUserData();
   const on = shop.has(recipeId);
@@ -395,7 +412,7 @@ function AddToList({ recipeId, presetId }: { recipeId: string; presetId: string 
     );
   }
   return (
-    <button className="secondary-action add-list" data-testid="add-to-list" onClick={() => void shop.add(recipeId, presetId)}>
+    <button className="secondary-action add-list" data-testid="add-to-list" onClick={() => void shop.add(recipeId, presetId, option)}>
       {on ? `Use ${label(presetId)} on the shopping list` : `Add to shopping list (${label(presetId)})`}
     </button>
   );
@@ -415,6 +432,9 @@ export const perPortionOf = (calc: CalcResult) => ({ kcal: calc.perPortion.kcal.
 /** A count label as you'd say it: "1 lime yields" → "lime", "slice (2/3 oz)" → "slices". */
 function countLabel(label: string, n: number): string {
   let l = label.replace(/\s*\(.*$/, "").replace(/^1\s+/, "").replace(/\s+yields?$/i, "").replace(/,.*$/, "").trim();
+  // USDA labels like "slice 12 oz pkg" or "slice raw": just the piece.
+  const first = l.match(/^(slice|piece|strip|link|patty|clove|stalk|sprig|leaf|wedge|scoop|fillet|breast|thigh|drumstick|wing|egg|tortilla|wrap|bun|can)s?\b/i);
+  if (first) l = first[1]!.toLowerCase();
   if (n !== 1) {
     if (/^(?:slice|piece|clove|lime|lemon|orange|bun|tortilla|wrap|strip|fillet|breast|thigh|can|stalk|sprig|pepper|onion|carrot|apple|banana|avocado|egg|cucumber|zucchini|shallot|scallion|jalapeño|jalapeno|bagel|muffin|patty|link|sausage)$/i.test(l)) l = l === "patty" ? "patties" : `${l}s`;
     else if (/^(?:potato|tomato)$/i.test(l)) l += "es";
