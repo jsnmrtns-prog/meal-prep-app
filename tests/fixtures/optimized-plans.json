@@ -543,7 +543,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1489,
+       "amount": 1502,
        "unit": "g"
       },
       "state": "raw",
@@ -612,7 +612,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 461,
+       "amount": 457,
        "unit": "g"
       },
       "state": "dry",
@@ -684,7 +684,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 419,
+       "amount": 423,
        "unit": "g"
       },
       "state": "raw",
@@ -751,13 +751,13 @@
    "method": "protein and carbs adjusted; fats as in the original"
   },
   {
-   "key": "teriyaki-chicken-fried-rice/standard-750/option/Change to 780 kcal per meal",
+   "key": "teriyaki-chicken-fried-rice/standard-750/option/Change to 800 kcal per meal",
    "kind": "option",
-   "title": "Change to 780 kcal per meal",
+   "title": "Change to 800 kcal per meal",
    "preset": {
     "id": "standard-750",
     "name": "Standard Meal Prep",
-    "kcal": 780,
+    "kcal": 800,
     "kcalTolerancePct": 2,
     "protein": {
      "grams": 75,
@@ -1285,7 +1285,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1765,
+       "amount": 1787,
        "unit": "g"
       },
       "state": "raw",
@@ -1426,7 +1426,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 497,
+       "amount": 503,
        "unit": "g"
       },
       "state": "raw",
@@ -1493,16 +1493,16 @@
    "method": "protein adjusted; carbs held at your 50 g minimum; fats adjusted to fit the calories"
   },
   {
-   "key": "teriyaki-chicken-fried-rice/standard-750/option/Lower protein to 71 g per meal",
+   "key": "teriyaki-chicken-fried-rice/standard-750/option/Lower protein to 69 g per meal",
    "kind": "option",
-   "title": "Lower protein to 71 g per meal",
+   "title": "Lower protein to 69 g per meal",
    "preset": {
     "id": "standard-750",
     "name": "Standard Meal Prep",
     "kcal": 750,
     "kcalTolerancePct": 2,
     "protein": {
-     "grams": 71,
+     "grams": 69,
      "mode": "minimum"
     },
     "carbsMin": 50,
@@ -2027,7 +2027,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1653,
+       "amount": 1665,
        "unit": "g"
       },
       "state": "raw",
@@ -2096,7 +2096,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 292,
+       "amount": 285,
        "unit": "g"
       },
       "state": "dry",
@@ -2143,7 +2143,7 @@
       },
       "quantity": {
        "kind": "count",
-       "amount": 5,
+       "amount": 4,
        "portionLabel": "large"
       },
       "state": "raw",
@@ -2168,7 +2168,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 466,
+       "amount": 469,
        "unit": "g"
       },
       "state": "raw",
@@ -2232,7 +2232,7 @@
      }
     ]
    },
-   "method": "protein adjusted; carbs held at your 50 g minimum; fats adjusted to fit the calories"
+   "method": "protein and carbs adjusted; fats at their minimum"
   },
   {
    "key": "teriyaki-chicken-fried-rice/higher-850/plan",
@@ -2770,7 +2770,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1749,
+       "amount": 1776,
        "unit": "g"
       },
       "state": "raw",
@@ -2817,7 +2817,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 18,
+       "amount": 5.5,
        "unit": "g"
       },
       "state": "as_packaged",
@@ -2839,7 +2839,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 365,
+       "amount": 366,
        "unit": "g"
       },
       "state": "dry",
@@ -2911,7 +2911,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 493,
+       "amount": 500,
        "unit": "g"
       },
       "state": "raw",
@@ -2933,7 +2933,7 @@
       },
       "quantity": {
        "kind": "volume",
-       "amount": 1.25,
+       "amount": 0.5,
        "unit": "tsp"
       },
       "state": "as_packaged",
@@ -2975,7 +2975,7 @@
      }
     ]
    },
-   "method": "protein and carbs adjusted; fats as in the original"
+   "method": "protein adjusted; carbs held at your 60 g minimum; fats adjusted to fit the calories"
   },
   {
    "key": "teriyaki-chicken-fried-rice/higher-850/alternative/Use chicken breast instead of thighs",
@@ -3513,7 +3513,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1438,
+       "amount": 1451,
        "unit": "g"
       },
       "state": "raw",
@@ -3582,7 +3582,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 643,
+       "amount": 639,
        "unit": "g"
       },
       "state": "dry",
@@ -3654,7 +3654,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 405,
+       "amount": 409,
        "unit": "g"
       },
       "state": "raw",
@@ -4254,7 +4254,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1862,
+       "amount": 1892,
        "unit": "g"
       },
       "state": "raw",
@@ -4323,7 +4323,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 23,
+       "amount": 19,
        "unit": "g"
       },
       "state": "dry",
@@ -4395,7 +4395,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 525,
+       "amount": 533,
        "unit": "g"
       },
       "state": "raw",
@@ -4995,7 +4995,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1540,
+       "amount": 1553,
        "unit": "g"
       },
       "state": "raw",
@@ -5064,7 +5064,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 279,
+       "amount": 275,
        "unit": "g"
       },
       "state": "dry",
@@ -5136,7 +5136,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 434,
+       "amount": 438,
        "unit": "g"
       },
       "state": "raw",
@@ -5955,13 +5955,13 @@
    "method": "protein, carbs and fats solved together"
   },
   {
-   "key": "teriyaki-chicken-fried-rice/test-exact-carbs/option/Change to 780 kcal per meal",
+   "key": "teriyaki-chicken-fried-rice/test-exact-carbs/option/Change to 790 kcal per meal",
    "kind": "option",
-   "title": "Change to 780 kcal per meal",
+   "title": "Change to 790 kcal per meal",
    "preset": {
     "id": "test-exact-carbs",
     "name": "Test: exact protein + carbs",
-    "kcal": 780,
+    "kcal": 790,
     "kcalTolerancePct": 2,
     "protein": {
      "grams": 70,
@@ -6539,7 +6539,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 4.5,
+       "amount": 1.5,
        "unit": "g"
       },
       "state": "as_packaged",
@@ -6700,16 +6700,16 @@
    "method": "protein, carbs and fats solved together"
   },
   {
-   "key": "teriyaki-chicken-fried-rice/test-exact-carbs/option/Lower protein to 60 g per meal",
+   "key": "teriyaki-chicken-fried-rice/test-exact-carbs/option/Lower protein to 58 g per meal",
    "kind": "option",
-   "title": "Lower protein to 60 g per meal",
+   "title": "Lower protein to 58 g per meal",
    "preset": {
     "id": "test-exact-carbs",
     "name": "Test: exact protein + carbs",
     "kcal": 700,
     "kcalTolerancePct": 2,
     "protein": {
-     "grams": 60,
+     "grams": 58,
      "mode": "exact"
     },
     "carbs": {
@@ -7237,7 +7237,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1346,
+       "amount": 1290,
        "unit": "g"
       },
       "state": "raw",
@@ -7284,7 +7284,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 3,
+       "amount": 4.5,
        "unit": "g"
       },
       "state": "as_packaged",
@@ -7378,7 +7378,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 379,
+       "amount": 363,
        "unit": "g"
       },
       "state": "raw",
@@ -7899,7 +7899,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1327,
+       "amount": 1340,
        "unit": "g"
       },
       "state": "raw",
@@ -8018,7 +8018,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 219,
+       "amount": 211,
        "unit": "g"
       },
       "state": "dry",
@@ -8042,7 +8042,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1024,
+       "amount": 1034,
        "unit": "g"
       },
       "state": "as_packaged",
@@ -8605,7 +8605,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1204,
+       "amount": 1216,
        "unit": "g"
       },
       "state": "raw",
@@ -8724,7 +8724,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 392,
+       "amount": 385,
        "unit": "g"
       },
       "state": "dry",
@@ -8748,7 +8748,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 929,
+       "amount": 938,
        "unit": "g"
       },
       "state": "as_packaged",
@@ -9312,7 +9312,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1230,
+       "amount": 1243,
        "unit": "g"
       },
       "state": "raw",
@@ -9431,7 +9431,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 438,
+       "amount": 430,
        "unit": "g"
       },
       "state": "dry",
@@ -9455,7 +9455,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 949,
+       "amount": 959,
        "unit": "g"
       },
       "state": "as_packaged",
@@ -10019,7 +10019,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1116,
+       "amount": 1128,
        "unit": "g"
       },
       "state": "raw",
@@ -10138,7 +10138,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 597,
+       "amount": 591,
        "unit": "g"
       },
       "state": "dry",
@@ -10162,7 +10162,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 861,
+       "amount": 870,
        "unit": "g"
       },
       "state": "as_packaged",
@@ -10724,7 +10724,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1404,
+       "amount": 1412,
        "unit": "g"
       },
       "state": "raw",
@@ -10843,7 +10843,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 23,
+       "amount": 26,
        "unit": "g"
       },
       "state": "dry",
@@ -10867,7 +10867,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1083,
+       "amount": 1090,
        "unit": "g"
       },
       "state": "as_packaged",
@@ -11429,7 +11429,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 1292,
+       "amount": 1304,
        "unit": "g"
       },
       "state": "raw",
@@ -11548,7 +11548,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 186,
+       "amount": 180,
        "unit": "g"
       },
       "state": "dry",
@@ -11572,7 +11572,7 @@
       },
       "quantity": {
        "kind": "mass",
-       "amount": 997,
+       "amount": 1006,
        "unit": "g"
       },
       "state": "as_packaged",

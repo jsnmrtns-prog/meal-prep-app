@@ -3,58 +3,58 @@
  "plans": {
   "teriyaki-chicken-fried-rice/standard-750/option/Use chicken breast instead of thighs": {
    "perMeal": {
-    "kcal": 749.6616666666667,
+    "kcal": 749.975,
+    "protein": 76.48729999999999,
+    "carbs": 72.90699166666667,
+    "fat": 12.959725
+   }
+  },
+  "teriyaki-chicken-fried-rice/standard-750/option/Change to 800 kcal per meal": {
+   "perMeal": {
+    "kcal": 799.7666666666668,
     "protein": 75.98,
-    "carbs": 73.43505833333334,
-    "fat": 12.921241666666667
+    "carbs": 50.94615833333334,
+    "fat": 28.847925000000004
    }
   },
-  "teriyaki-chicken-fried-rice/standard-750/option/Change to 780 kcal per meal": {
+  "teriyaki-chicken-fried-rice/standard-750/option/Lower protein to 69 g per meal": {
    "perMeal": {
-    "kcal": 793.8233333333334,
-    "protein": 75.197,
-    "carbs": 50.93875833333334,
-    "fat": 28.555925000000002
-   }
-  },
-  "teriyaki-chicken-fried-rice/standard-750/option/Lower protein to 71 g per meal": {
-   "perMeal": {
-    "kcal": 763.4016666666666,
-    "protein": 71.21504999999999,
-    "carbs": 51.033775,
-    "fat": 26.987025000000003
+    "kcal": 750.4466666666666,
+    "protein": 70.50770000000001,
+    "carbs": 50.044725,
+    "fat": 26.346025000000008
    }
   },
   "teriyaki-chicken-fried-rice/higher-850/plan": {
    "perMeal": {
-    "kcal": 865.4866666666668,
-    "protein": 75.51303333333333,
-    "carbs": 60.79432499999999,
-    "fat": 31.92505833333334
+    "kcal": 849.9708333333334,
+    "protein": 76.47975000000001,
+    "carbs": 60.93620833333333,
+    "fat": 29.638591666666674
    }
   },
   "teriyaki-chicken-fried-rice/higher-850/alternative/Use chicken breast instead of thighs": {
    "perMeal": {
-    "kcal": 849.7383333333332,
-    "protein": 75.9946,
-    "carbs": 97.66929166666665,
-    "fat": 12.953658333333331
+    "kcal": 850.0516666666667,
+    "protein": 76.5019,
+    "carbs": 97.14122500000002,
+    "fat": 12.992141666666667
    }
   },
   "teriyaki-chicken-fried-rice/test-650/plan": {
    "perMeal": {
-    "kcal": 656.3816666666667,
-    "protein": 75.4906,
-    "carbs": 15.262291666666668,
-    "fat": 29.465658333333337
+    "kcal": 662.0383333333333,
+    "protein": 76.50773333333333,
+    "carbs": 14.73915833333333,
+    "fat": 29.85939166666667
    }
   },
   "teriyaki-chicken-fried-rice/test-650/alternative/Use chicken breast instead of thighs": {
    "perMeal": {
-    "kcal": 649.6649999999998,
-    "protein": 75.98223333333333,
-    "carbs": 49.202058333333326,
-    "fat": 12.889091666666667
+    "kcal": 649.9783333333331,
+    "protein": 76.48953333333334,
+    "carbs": 48.673991666666666,
+    "fat": 12.927575
    }
   },
   "teriyaki-chicken-fried-rice/test-exact-carbs/option/Use chicken breast instead of thighs": {
@@ -65,68 +65,68 @@
     "fat": 16.375625000000003
    }
   },
-  "teriyaki-chicken-fried-rice/test-exact-carbs/option/Change to 780 kcal per meal": {
+  "teriyaki-chicken-fried-rice/test-exact-carbs/option/Change to 790 kcal per meal": {
    "perMeal": {
-    "kcal": 794.1300000000001,
+    "kcal": 789.71,
     "protein": 70.0059,
     "carbs": 59.94179166666666,
-    "fat": 26.900591666666674
+    "fat": 26.400591666666674
    }
   },
-  "teriyaki-chicken-fried-rice/test-exact-carbs/option/Lower protein to 60 g per meal": {
+  "teriyaki-chicken-fried-rice/test-exact-carbs/option/Lower protein to 58 g per meal": {
    "perMeal": {
-    "kcal": 713.2083333333334,
-    "protein": 60.00683333333334,
-    "carbs": 60.060725,
-    "fat": 22.528158333333337
+    "kcal": 700.2316666666667,
+    "protein": 58.0015,
+    "carbs": 60.04099166666666,
+    "fat": 22.03469166666667
    }
   },
   "taco-mac-n-cheese/standard-750/plan": {
    "perMeal": {
-    "kcal": 750.0346666666668,
-    "protein": 76.01561666666667,
-    "carbs": 54.41096499999998,
-    "fat": 23.722144166666666
+    "kcal": 749.7813333333334,
+    "protein": 76.47683333333335,
+    "carbs": 53.48719833333333,
+    "fat": 23.89201083333333
    }
   },
   "taco-mac-n-cheese/standard-750/alternative/Use 97% lean ground beef instead of 93%": {
    "perMeal": {
-    "kcal": 750.3396666666666,
-    "protein": 76.0271,
-    "carbs": 75.25839833333332,
-    "fat": 14.331694166666665
+    "kcal": 749.6913333333333,
+    "protein": 76.47956666666667,
+    "carbs": 74.45189833333333,
+    "fat": 14.408577499999998
    }
   },
   "taco-mac-n-cheese/higher-850/plan": {
    "perMeal": {
-    "kcal": 850.3763333333335,
-    "protein": 76.02946666666666,
-    "carbs": 81.12676499999999,
-    "fat": 22.854127499999993
+    "kcal": 850.123,
+    "protein": 76.49068333333334,
+    "carbs": 80.20299833333333,
+    "fat": 23.023994166666665
    }
   },
   "taco-mac-n-cheese/higher-850/alternative/Use 97% lean ground beef instead of 93%": {
    "perMeal": {
-    "kcal": 849.8313333333332,
-    "protein": 76.01203333333333,
-    "carbs": 100.28218166666665,
-    "fat": 14.146944166666664
+    "kcal": 849.8013333333334,
+    "protein": 76.48623333333333,
+    "carbs": 99.60013166666664,
+    "fat": 14.226344166666664
    }
   },
   "taco-mac-n-cheese/test-650/plan": {
    "perMeal": {
-    "kcal": 656.6080000000001,
-    "protein": 75.5133,
-    "carbs": 30.44258166666667,
-    "fat": 24.353377499999997
+    "kcal": 661.4696666666667,
+    "protein": 75.98483333333334,
+    "carbs": 30.866215,
+    "fat": 24.481094166666665
    }
   },
   "taco-mac-n-cheese/test-650/alternative/Use 97% lean ground beef instead of 93%": {
    "perMeal": {
-    "kcal": 650.2296666666667,
-    "protein": 76.02043333333334,
-    "carbs": 50.11016499999999,
-    "fat": 14.513927499999996
+    "kcal": 650.1996666666666,
+    "protein": 76.49463333333334,
+    "carbs": 49.428115,
+    "fat": 14.593327499999996
    }
   }
  }

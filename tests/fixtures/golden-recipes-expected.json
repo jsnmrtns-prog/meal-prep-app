@@ -376,7 +376,8 @@
      "lines": [
       "garlic"
      ],
-     "rule": "other"
+     "count": 2,
+     "rule": "each"
     },
     "usda-174277": {
      "grams": 76.0,

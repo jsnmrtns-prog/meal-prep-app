@@ -12,7 +12,8 @@
  * amount is listed after the step instead: "Also: avocado oil (1 Tbsp)".
  */
 import { stepMentionsLine } from "./audit.ts";
-import type { Recipe } from "./recipe.ts";
+import type { IngredientLine, Recipe } from "./recipe.ts";
+import { isMassUnit, massToGrams } from "./units.ts";
 
 export type StepPart = { kind: "text"; text: string } | { kind: "amount"; lineId: string };
 
@@ -20,6 +21,8 @@ export interface CookingStep {
   parts: StepPart[];
   /** Ingredients for this step that the wording doesn't name. */
   also: string[];
+  /** A step the app added (cooking the rice ahead, storing the containers), not one of the recipe's own. */
+  added?: "prep" | "store";
 }
 
 /**
@@ -90,13 +93,96 @@ function mentionPass(text: string, name: string, taken: [number, number][], stri
 
 const DIVIDE = /\b((?:divide|split|portion|distribute|share)\w*\b[^.]*?\b(?:into|between|among)\s+)(\d+)(\s+(?:equal\s+)?(?:portions|containers|servings|meals|bowls|boxes|parts|equal))/i;
 
+/** "leaving a bit for flavor": where the grease that stays in the pan is named. */
+const LEAVE = /\bleav(?:e|ing)\s+(?:a (?:bit|little|tablespoon|teaspoon|splash)|some|about \d[^.,]*?|just enough|a thin layer)\b/i;
+
+/** The meat's own word ("chicken", "beef", "shrimp"), for steps that don't repeat its whole name. */
+const meatWord = (l: IngredientLine) => {
+  const w = /\b(chicken|turkey|duck|beef|steak|pork|lamb|veal|salmon|tuna|cod|tilapia|fish|shrimp|prawns?|meatballs?|sausages?|burgers?|patties|mince|meat)\b/i.exec(l.name)?.[1] ?? "meat";
+  return new RegExp(`\\b(?:${w.replace(/s$/, "")}s?|meat)\\b`, "i");
+};
+
+/** A step split into sentences, each keeping its trailing space. */
+const sentencesOf = (t: string) => t.match(/[^.!?]+(?:[.!?]+|$)\s*/g) ?? [t];
+
+const gramsOfMass = (l: IngredientLine) => (l.quantity.kind === "mass" && isMassUnit(l.quantity.unit) ? massToGrams(l.quantity.amount, l.quantity.unit) : 0);
+
+/** USDA safe minimum internal temperature for a raw meat, or null (bacon, cooked or canned meat, eggs, tofu…). */
+export function safeTemperature(line: IngredientLine): { text: string; f: number } | null {
+  const n = line.name.toLowerCase();
+  if (line.role !== "protein" || /\b(?:cooked|rotisserie|canned|deli|smoked|jerky|bacon|ham|prosciutto|salami|pepperoni|chorizo|eggs?|egg whites?|tofu|tempeh|beans?|lentils?|cottage|yogurt|protein powder|whey|surimi|imitation)\b/.test(n)) return null;
+  if (/\b(?:chicken|turkey|duck|poultry|hens?)\b/.test(n)) return { f: 165, text: "It's done when a thermometer in the thickest piece reads 165°F (74°C)." };
+  if (/\b(?:ground|mince|minced|burgers?|patties|sausages?|meatballs?)\b/.test(n)) return { f: 160, text: "It's done when a thermometer reads 160°F (71°C)." };
+  if (/\b(?:salmon|tuna|cod|tilapia|fish|shrimp|prawns?|halibut|trout|mahi|scallops?|crab|lobster)\b/.test(n)) return { f: 145, text: "It's done at 145°F (63°C) on a thermometer, or when it flakes easily." };
+  if (/\b(?:beef|steak|sirloin|pork|lamb|veal|chops?|loin|tenderloin|roast|brisket|venison)\b/.test(n)) return { f: 145, text: "It's done at 145°F (63°C) or more on a thermometer; rest it 3 minutes." };
+  return null;
+}
+
+const COOKS = /\b(?:cook(?:s|ing)?|fry|fries|frying|air[ -]?fr(?:y|ies|ying)|bake[s]?|baking|roast(?:s|ing)?|grill(?:s|ing)?|sear(?:s|ing)?|brown(?:s|ing)?|saut(?:e|é|ee|é|eing|éing)|simmer(?:s|ing)?|broil(?:s|ing)?|poach(?:es|ing)?)\b/i;
+const DONE = /\b(?:no (?:longer )?pink|cooked through|until (?:done|cooked|browned|golden)|juices run clear|internal temp)/i;
+const AIR_FRYER = /\bair[ -]?fr(?:y|ier|yer)/i;
+/** About 2 lb: more than most air fryer baskets hold in one layer. */
+const AIR_FRYER_BATCH_G = 900;
+const RICE_COOKED_IN_STEPS = /\b(?:cook|boil|steam|prepare|make)(?:ing|s)?\s+(?:the\s+|your\s+)?(?:\w+\s+){0,2}rice\b|\brice\b[^.]*\b(?:according to|per)\b[^.]*\b(?:package|packet|instructions)|\brice cooker\b|\b(?:add|stir in|pour in)\s+(?:the\s+)?(?:uncooked|dry|raw)\s+rice\b(?![^.]*\bcooked\b)/i;
+
 export function cookingSteps(recipe: Recipe, containers = recipe.portions): CookingStep[] {
   const where = amountSteps(recipe);
-  return recipe.steps.map((step, si) => {
+  // Where each raw meat is cooked: the first step from its amount on that names it and cooks it.
+  const cookStep = new Map<string, number>();
+  const sayTemp = (t: string) => /\d{3}\s*°?\s*F\b[^.]*\b(?:internal|thermometer|inside|center|centre)|\b(?:internal|thermometer)[^.]*\d{3}\s*°?\s*F\b/i.test(t);
+  if (!recipe.steps.some((s) => sayTemp(s.text))) {
+    for (const l of recipe.lines) {
+      const from = where.get(l.id);
+      if (!from || !safeTemperature(l)) continue;
+      const named = (x: string) => stepMentionsLine(x, l.name) || meatWord(l).test(x);
+      const cooks = (x: string) => DONE.test(x) || COOKS.test(x);
+      // A sentence that cooks something else ("cook the rice", "while the pasta cooks") isn't the meat's.
+      const other = (x: string) => recipe.lines.some((o) => o.id !== l.id && !safeTemperature(o) && o.role !== "seasoning" && stepMentionsLine(x, o.name));
+      for (let n = from; n <= recipe.steps.length; n++) {
+        const all = sentencesOf(recipe.steps[n - 1]!.text);
+        const start = n === from ? Math.max(0, all.findIndex(named)) : 0;
+        const ss = all.slice(start);
+        const ok = ss.some((x) => named(x) && cooks(x)) || (ss.some(named) && ss.some((x) => DONE.test(x) && !other(x))) || (n === from + 1 && COOKS.test(ss[0] ?? "") && !other(ss[0]!));
+        if (ok) {
+          cookStep.set(l.id, n);
+          break;
+        }
+      }
+      // No step says "cook" for it: the step that puts it in the pan.
+      if (!cookStep.has(l.id)) cookStep.set(l.id, from);
+    }
+  }
+  const out = recipe.steps.map((step, si): CookingStep => {
     const n = si + 1;
     // "Divide into 5 portions" follows the plan's number of containers.
     // The container weights are a forecast; weighing the cooked batch makes the split exact.
-    const text = step.text.replace(DIVIDE, (_m, a: string, num: string, b: string) => `${a}${num === String(containers) ? num : String(containers)}${b} (weigh the finished batch and split it evenly)`);
+    let text = step.text.replace(DIVIDE, (_m, a: string, num: string, b: string) => `${a}${num === String(containers) ? num : String(containers)}${b} (weigh the finished batch and split it evenly)`);
+    // Food safety: the steps say how long; a thermometer says when it's done. The note goes
+    // right after the sentence that cooks the meat.
+    const extra: string[] = [];
+    for (const l of recipe.lines) {
+      if (cookStep.get(l.id) !== n) continue;
+      const t = safeTemperature(l)!;
+      const batches = "Cook it in batches in a single layer so the pieces don't crowd the basket.";
+      if (AIR_FRYER.test(text) && gramsOfMass(l) >= AIR_FRYER_BATCH_G && !extra.includes(batches)) extra.push(batches);
+      if (!extra.includes(t.text)) extra.push(t.text);
+    }
+    if (extra.length) {
+      const sentences = sentencesOf(text);
+      const meats = recipe.lines.filter((l) => cookStep.get(l.id) === n);
+      const names = (x: string) => meats.some((l) => stepMentionsLine(x, l.name) || meatWord(l).test(x));
+      const cooks = (x: string) => DONE.test(x) || COOKS.test(x);
+      const other = (x: string) => recipe.lines.some((o) => !meats.includes(o) && !safeTemperature(o) && o.role !== "seasoning" && stepMentionsLine(x, o.name));
+      let k = sentences.findIndex((x) => names(x) && DONE.test(x));
+      if (k < 0) k = sentences.findIndex((x) => names(x) && cooks(x) && !other(x) && !/\b(?:marinates?|marinating|while)\b/i.test(x));
+      if (k < 0) k = sentences.findIndex((x) => names(x) && cooks(x) && !/\b(?:marinates?|marinating|while)\b/i.test(x));
+      if (k < 0) k = sentences.findIndex((x) => DONE.test(x) && !other(x));
+      if (k < 0) k = sentences.findIndex((x) => cooks(x) && !other(x));
+      if (k < 0) k = sentences.length - 1;
+      const head = sentences.slice(0, k + 1).join("").replace(/\s+$/, "");
+      const tail = sentences.slice(k + 1).join("");
+      text = `${head}${/[.!?]$/.test(head) ? "" : "."} ${extra.join(" ")}${tail ? ` ${tail}` : ""}`;
+    }
     // Longer names first, so "egg whites" claims its words before "eggs".
     const here = recipe.lines.filter((l) => where.get(l.id) === n).sort((a, b) => b.name.split(/\s+/).length - a.name.split(/\s+/).length);
     const inserts: { at: number; lineId: string }[] = [];
@@ -104,6 +190,17 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions): Cook
     const also: string[] = [];
     // Full-name matches for every ingredient first, then single words, so "pepper" goes to the black pepper.
     const placed = new Set<string>();
+    // The grease left in the pan gets its amount where the step says how much to leave
+    // ("leaving a bit (5.5 g) for flavor"), not next to the grease being poured off.
+    for (const line of here) {
+      if (!/\b(?:grease|drippings|fat)\b/i.test(line.name) || !/left in the pan/i.test(line.name)) continue;
+      const m = LEAVE.exec(text);
+      if (!m) continue;
+      const span: [number, number] = [m.index, m.index + m[0].length];
+      taken.push(span);
+      inserts.push({ at: span[1], lineId: line.id });
+      placed.add(line.id);
+    }
     for (const strict of [true, false]) {
       for (const line of here) {
         if (placed.has(line.id) || line.stepsInferred) continue;
@@ -129,6 +226,35 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions): Cook
     also.sort((a, b) => recipe.lines.findIndex((l) => l.id === a) - recipe.lines.findIndex((l) => l.id === b));
     return { parts: parts.filter((p) => p.kind !== "text" || p.text !== ""), also };
   });
+
+  // Rice the steps use already cooked ("day-old cooked rice") but never say to cook.
+  const allText = recipe.steps.map((s) => s.text).join(" ");
+  const rice = recipe.lines.find((l) => /\brice\b/i.test(l.name) && !/\b(?:vinegar|wine|paper|noodles?|flour|cakes?|milk|bran)\b/i.test(l.name) && l.role === "carb");
+  const AHEAD = /\b(?:day[- ]old|leftover|cold)\s+(?:\w+\s+)?rice\b|\brice\b[^.]{0,40}\b(?:cooked|made) (?:the )?(?:day|night) before\b/i;
+  if (rice && (/\b(?:cooked|day[- ]old|leftover|cold)\s+(?:\w+\s+)?rice\b/i.test(allText) || AHEAD.test(allText)) && !RICE_COOKED_IN_STEPS.test(allText)) {
+    const dayOld = AHEAD.test(allText);
+    out.unshift({
+      added: "prep",
+      also: [],
+      parts: [
+        { kind: "text", text: `${dayOld ? "A day ahead, cook the rice" : "Cook the rice"}` },
+        { kind: "amount", lineId: rice.id },
+        {
+          kind: "text",
+          text: dayOld
+            ? " according to the package. Spread it on a tray to cool quickly, then cover and refrigerate within 2 hours (40°F / 4°C or colder) until you use it."
+            : " according to the package.",
+        },
+      ],
+    });
+  }
+  // Meal prep keeps for days, so say how.
+  out.push({
+    added: "store",
+    also: [],
+    parts: [{ kind: "text", text: "Let the containers cool, then refrigerate within 2 hours. Eat within 4 days, or freeze. Reheat until steaming hot all the way through (165°F / 74°C)." }],
+  });
+  return out;
 }
 
 /** True when some step already says how to divide the batch. */

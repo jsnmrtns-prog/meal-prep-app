@@ -140,3 +140,57 @@ test("shopping: cooked rice is bought as dry rice and adds up with the other rec
   assert.equal(bacon.buy.kind, "each");
   assert.equal(bacon.buy.kind === "each" ? bacon.buy.count : 0, 16);
 });
+
+// ---- Second outside audit (2026-11-27) ----
+
+const text = (r: Recipe, containers: number) => cookingSteps(r, containers).map((s) => s.parts.map((p) => (p.kind === "text" ? p.text : `[${r.lines.find((l) => l.id === p.lineId)!.name}]`)).join(""));
+
+test("2nd audit: plans aim at the middle of the calorie range and keep protein at least 1 g over the minimum", () => {
+  const preset = settings.presets.find((p) => p.id === "higher-850")!;
+  for (const recipe of [importText(BEEF), fitSauceToSteps(applyPreferences(importText(RANCH_BOWL), settings.profile.preferences).recipe, db).recipe]) {
+    const r = optimizeRecipe(recipe, preset, db, { bounds: settings.bounds });
+    const plans = [...(r.ok ? [r.plan] : []), ...(r.ok ? r.alternatives : r.options).map((o) => o.plan)];
+    assert.ok(plans.length > 0);
+    for (const plan of plans) {
+      const aim = plan.preset.kcal;
+      assert.ok(Math.abs(plan.perMeal.kcal - aim) <= aim * 0.01, `${recipe.name} (${plan.relaxation?.kind ?? "plan"} ${plan.method}): ${plan.perMeal.kcal} kcal for a ${aim} kcal aim`);
+      if (plan.relaxation?.kind !== "protein") assert.ok(plan.perMeal.protein >= preset.protein.grams + 0.9, `${recipe.name}: ${plan.perMeal.protein} g protein`);
+    }
+  }
+});
+
+test("2nd audit: going up to 850 kcal doesn't pile on oil when the rice can take it", () => {
+  const recipe = importText(BEEF);
+  const r = optimizeRecipe(recipe, settings.presets.find((p) => p.id === "higher-850")!, db, { bounds: settings.bounds });
+  assert.ok(r.ok);
+  const oil = r.plan.changes.find((c) => c.name === "olive oil")!;
+  assert.ok(oil.factor <= 1.01, `olive oil ${oil.factor}× per meal`);
+  assert.ok(r.plan.changes.find((c) => c.name === "cooked rice")!.factor > 1, "the rice goes up instead");
+});
+
+test("2nd audit: steps get safe temperatures, a day-ahead rice step, the grease amount where it's left, storage; salt and pepper get amounts", () => {
+  const ranch = applyPreferences(importText(RANCH_BOWL), settings.profile.preferences).recipe;
+  const s = text(ranch, 4);
+  assert.match(s[0]!, /^A day ahead, cook the rice\[uncooked rice\] according to the package\./);
+  assert.match(s[1]!, /It's done when a thermometer in the thickest piece reads 165°F \(74°C\)\./);
+  assert.match(s[2]!, /Remove most of the grease, leaving a bit\[bacon grease \(left in the pan\)\] for flavor\./);
+  assert.match(s.at(-1)!, /refrigerate within 2 hours/);
+  const beef = importText(BEEF);
+  assert.ok(beef.lines.some((l) => l.name === "salt") && beef.lines.some((l) => l.name === "cracked black pepper"), "the steps' salt and pepper are on the list");
+  assert.match(text(beef, 6).join(" "), /season with salt\[salt\] and cracked pepper\[cracked black pepper\]\. It's done when a thermometer reads 160°F \(71°C\)\./);
+});
+
+test("2nd audit: shopping has no bacon grease, buys whole limes, peppers, cloves and cans, and rounds meat by weight up", () => {
+  const ranch = importText(RANCH_BOWL.replace("1 tbsp chives", "1 tbsp chives\njuice of ½ a lime\n2 roasted jalapeños\n2 cloves garlic"));
+  const merged = combineRecipes([ranch, importText(BEEF)]);
+  const list = buildShoppingList(merged, calculateRecipe(merged, db), db, yields, settings.packages);
+  const item = (re: RegExp) => list.items.find((i) => re.test(i.name));
+  assert.equal(item(/grease/), undefined);
+  const each = (re: RegExp) => { const b = item(re)!.buy; return b.kind === "each" ? `${b.count} ${b.label}` : b.kind; };
+  assert.equal(each(/lime/i), "1 lime");
+  assert.equal(each(/jalape/), "2 pepper");
+  assert.equal(each(/^garlic/), "2 clove");
+  assert.equal(each(/kidney/), "2 can");
+  const thighs = item(/thighs/)!;
+  assert.ok(thighs.buy.kind === "by_weight" && thighs.buy.grams >= thighs.purchaseGrams && Math.abs((thighs.buy.grams / 453.59237) * 4 - Math.round((thighs.buy.grams / 453.59237) * 4)) < 1e-6, "a whole number of ¼ lb");
+});

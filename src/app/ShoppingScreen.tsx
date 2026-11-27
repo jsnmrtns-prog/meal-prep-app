@@ -12,7 +12,7 @@ import {
   type ShoppingSelection,
 } from "../engine/index.ts";
 import { imperial, weight } from "./format.ts";
-import { CookView, analyse, buyText, cookBlocks, cookText, perPortionOf, prepared } from "./RecipeReport.tsx";
+import { CookView, analyse, buyText, cookBlocks, cookText, nutritionBlocks, perPortionOf, prepared } from "./RecipeReport.tsx";
 import { packagePdf, sharePdf, type Block } from "./packagePdf.ts";
 import { useUserData } from "./store.tsx";
 import { BackLink, useEngine, type Engine } from "./ui.tsx";
@@ -71,7 +71,11 @@ export function plannedRecipes(selection: ShoppingSelection, recipes: { id: stri
     try {
       const r = optimizeRecipe(base, preset, engine.db, { bounds: settings.bounds });
       // The option picked on the recipe page, so the list matches what the recipe page shows.
-      const picked = e.option ? (r.ok ? r.alternatives : r.options).find((o) => o.title === e.option) : undefined;
+      // An update can change an option's numbers ("Change to 845 kcal" becoming "Change to 865 kcal"):
+      // the same kind of option is still the one picked.
+      const opts = r.ok ? r.alternatives : r.options;
+      const kind = (t: string) => t.replace(/\d+(?:\.\d+)?/g, "#");
+      const picked = e.option ? opts.find((o) => o.title === e.option) ?? opts.find((o) => kind(o.title) === kind(e.option!)) : undefined;
       const plan = picked?.plan ?? (r.ok ? r.plan : r.options.find((o) => o.keepsTargets)?.plan);
       if (plan) {
         const note = picked ? `Uses the option "${picked.title}", as on the recipe page${plan.preset.kcal !== preset.kcal ? ` (your plan is ${preset.kcal} kcal)` : ""}.` : r.ok ? null : `Uses the option "${r.options.find((o) => o.plan === plan)?.title}" to meet the plan.`;
@@ -218,7 +222,7 @@ function alertCopied(): void {
 type Built = { planned: Planned[]; items: ShoppingItem[]; cooked: { p: Planned; data: ReturnType<typeof analyse>; perMeal: ReturnType<typeof perPortionOf> }[] };
 
 /** The package as PDF blocks: what's being prepped, the shopping list, then one recipe per page. */
-function packageBlocks(built: Built): Block[] {
+export function packageBlocks(built: Built): Block[] {
   const out: Block[] = [{ t: "title", text: "Meal prep" }, { t: "heading", text: "Prepping" }];
   for (const p of built.planned) out.push({ t: "row", left: p.name, right: `${p.containers} containers`, sub: [p.planLabel !== "Original amounts" ? `${p.planLabel} each` : null, p.note].filter(Boolean).join(" · ") || undefined });
   out.push({ t: "heading", text: "Shopping list" });
@@ -234,6 +238,8 @@ function packageBlocks(built: Built): Block[] {
     for (const item of pantry) out.push({ t: "row", left: item.name, right: buyText(item), box: true });
   }
   for (const { p, data, perMeal } of built.cooked) out.push({ t: "page" }, ...cookBlocks(data, perMeal, p.stepNotes));
+  // Last: where the numbers come from, so anyone can check them.
+  for (const { data } of built.cooked) out.push({ t: "page" }, ...nutritionBlocks(data));
   return out;
 }
 

@@ -215,7 +215,9 @@ function aimSets(preset: MacroPreset): Equation[][] {
   const c = optionalRange(preset.carbs);
   const f = optionalRange(preset.fat);
   const floor = !c ? carbsRange(preset) : null;
-  const proteinAims = preset.protein.mode === "minimum" ? [pr.aim, pr.min + 0.5, pr.min + 0.2] : [pr.aim];
+  // A minimum gets at least 1 g of room, so a different but reasonable food reference (a brand's
+  // label instead of USDA, say) still lands on or above it.
+  const proteinAims = preset.protein.mode === "minimum" ? [Math.max(pr.aim, pr.min + 1.5), pr.min + 1] : [pr.aim];
   const halfK = (k.max - k.aim) / 2;
   const kcalAims = [k.aim, k.aim + halfK, k.aim - halfK, k.aim + 1.8 * halfK, k.aim - 1.8 * halfK];
   const sets: Equation[][] = [];
@@ -346,22 +348,35 @@ function modelFrom(p: Prepared, isContinuous: (line: IngredientLine) => boolean,
 
 const isMass = (line: IngredientLine) => line.quantity.kind === "mass";
 
-/** The recipe with lever factors applied. Locked lines come from `locked` as-is. */
-function applyFactors(p: Prepared, f: Factors, locked: Recipe | null, bounds: Bounds): Recipe {
+/**
+ * The recipe with lever factors applied. Lines `isLocked` accepts come from
+ * `locked` as-is; the rest are rounded (counts and volumes) or kept exact
+ * (weights, unless `roundMass`).
+ */
+function applyFactors(p: Prepared, f: Factors, bounds: Bounds, locked: Recipe | null = null, isLocked: (line: IngredientLine) => boolean = () => false, roundMass = false): Recipe {
   return {
     ...p.base,
     lines: p.base.lines.map((line, i) => {
       const lever = p.levers.get(line.id)!;
-      if (locked && !(lever !== "fixed" && isMass(line))) return locked.lines[i]!;
+      if (locked && (lever === "fixed" || isLocked(line))) return locked.lines[i]!;
       if (lever === "fixed") return { ...line, quantity: practicalQuantity(line.quantity) };
       if (isMass(line)) {
         const grams = p.baseCalc.lines[i]!.grams * f[lever];
-        return { ...line, quantity: { kind: "mass", amount: locked ? roundGrams(grams) : grams, unit: "g" } };
+        return { ...line, quantity: { kind: "mass", amount: roundMass ? roundGrams(grams) : grams, unit: "g" } };
       }
       return { ...line, quantity: practicalWithin({ ...line.quantity, amount: line.quantity.amount * f[lever] }, line.quantity.amount, bounds[lever]) };
     }),
   };
 }
+
+/** The same rounding, but down or up instead of to the nearest size (for trying both). */
+function roundedEach(q: Quantity, baseAmount: number, b: LeverBounds, up: boolean): Quantity {
+  const size = stepSize(q, true);
+  const a = (up ? Math.ceil(q.amount / size - 1e-9) : Math.floor(q.amount / size + 1e-9)) * size;
+  return a > 0 && a >= baseAmount * b.min - 1e-9 && a <= baseAmount * b.max + 1e-9 ? { ...q, amount: a } : practicalWithin(q, baseAmount, b);
+}
+
+const isCount = (line: IngredientLine) => line.quantity.kind === "count";
 
 function targetResults(perMeal: Macros, preset: MacroPreset): TargetResult[] {
   const rows: TargetResult[] = [];
@@ -429,7 +444,9 @@ function diagnose(p: Prepared, preset: MacroPreset, model: Model, eqs: Equation[
       conflicts.push(
         g.carb < 0.05
           ? `With that much ${names(p, "protein")}, the other ingredients already reach ${preset.kcal} kcal, leaving almost no room for the ${names(p, "carb")}${oils ? ` (${oils})` : ""}.`
-          : `With that much ${names(p, "protein")}, staying at ${preset.kcal} kcal would cut the ${names(p, "carb")} to ${pctOf(g.carb)} of the original per meal, below the ${pctOf(bounds.carb.min)} limit${oils ? `, ${oils}` : ""}.`,
+          : g.carb < bounds.carb.min
+            ? `With that much ${names(p, "protein")}, staying at ${preset.kcal} kcal would cut the ${names(p, "carb")} to ${pctOf(g.carb)} of the original per meal, below the ${pctOf(bounds.carb.min)} limit${oils ? `, ${oils}` : ""}.`
+            : `With that much ${names(p, "protein")}, staying at ${preset.kcal} kcal would cut the ${names(p, "carb")} to ${pctOf(g.carb)} of the original per meal.`,
       );
     } else if (present.has("carb") && f.carb > bounds.carb.max) {
       const g = withFat(bounds.fat.max)!;
@@ -449,7 +466,7 @@ function diagnose(p: Prepared, preset: MacroPreset, model: Model, eqs: Equation[
   return { conflicts };
 }
 
-function attempt(recipe: Recipe, preset: MacroPreset, db: FoodDb, bounds: Bounds): { plan: OptimizedPlan } | { diagnosis: Diagnosis } {
+function attempt(recipe: Recipe, preset: MacroPreset, db: FoodDb, bounds: Bounds, centerOnly = false): { plan: OptimizedPlan } | { diagnosis: Diagnosis } {
   const problems = presetProblems(preset);
   if (problems.length > 0) return { diagnosis: { conflicts: problems } };
   const p = prepare(recipe, preset, db);
@@ -457,31 +474,79 @@ function attempt(recipe: Recipe, preset: MacroPreset, db: FoodDb, bounds: Bounds
   const sets = aimSets(preset);
   const model1 = modelFrom(p, () => true);
 
-  // With a carb floor, try in this order: fats as in the recipe; then carbs held at the floor
-  // with the fats trimmed just enough; only then fats at a limit or carbs at a limit.
-  let pairs = sets.flatMap((eqs) => candidatesFor(eqs.length, bounds, present).map((cand) => ({ eqs, cand })));
-  if (preset.carbsMin && !preset.carbs) {
-    const rank = (x: { eqs: Equation[]; cand: Candidate }) => (x.eqs.length === 2 && x.cand.hold.fat === 1 ? 0 : x.eqs.some((e) => e.key === "carbs") ? 1 : 2);
-    pairs = pairs.map((x, i) => ({ x, i })).sort((a, b) => rank(a.x) - rank(b.x) || a.i - b.i).map(({ x }) => x);
-  }
+  // Calorie aims near the middle of the range come first; the edges only when nothing else works.
+  // With a carb floor, within each: fats as in the recipe; then carbs held at the floor with the
+  // fats trimmed just enough; only then fats at a limit or carbs at a limit.
+  const k = kcalRange(preset);
+  const edge = (eqs: Equation[]) => {
+    const aim = eqs.find((e) => e.key === "kcal")?.aim ?? k.aim;
+    return Math.abs(aim - k.aim) > (k.max - k.aim) / 2 + 1e-9 ? 1 : 0;
+  };
+  const floorRank = (x: { eqs: Equation[]; cand: Candidate }) =>
+    !(preset.carbsMin && !preset.carbs) ? 0 : x.eqs.length === 2 && x.cand.hold.fat === 1 ? 0 : x.eqs.some((e) => e.key === "carbs") ? 1 : 2;
+  const pairs = sets
+    .filter((eqs) => !centerOnly || Math.abs((eqs.find((e) => e.key === "kcal")?.aim ?? k.aim) - k.aim) < 1e-9)
+    .flatMap((eqs) => candidatesFor(eqs.length, bounds, present).map((cand) => ({ eqs, cand })))
+    .map((x, i) => ({ x, i }))
+    .sort((a, b) => edge(a.x.eqs) - edge(b.x.eqs) || floorRank(a.x) - floorRank(b.x) || a.i - b.i)
+    .map(({ x }) => x);
+
+  const leverIdx = p.base.lines.map((l, i) => (p.levers.get(l.id) !== "fixed" && isCount(l) ? i : -1)).filter((i) => i >= 0);
+  const presentWith = (cont: (l: IngredientLine) => boolean) => new Set<Lever>(LEVERS.filter((l) => p.base.lines.some((line) => p.levers.get(line.id) === l && cont(line))));
+  /** Solves with the levers that still have adjustable lines; a lever left with none hands its place to one that has. */
+  const solveWith = (model: Model, eqs: Equation[], cand: Candidate, have: Set<Lever>, prev: Factors): Factors | null => {
+    const free = cand.free.filter((l) => have.has(l));
+    for (const l of LEVERS) if (free.length < cand.free.length && have.has(l) && !free.includes(l)) free.push(l);
+    if (free.length === 0) return prev;
+    const hold: Partial<Record<Lever, number>> = {};
+    for (const l of LEVERS) if (!free.includes(l)) hold[l] = prev[l];
+    const f = solveCandidate(model, eqs, { free, hold, label: cand.label });
+    return f && withinBounds(f, { free, hold, label: cand.label }, bounds, have) ? f : null;
+  };
+
   for (const { eqs, cand } of pairs) {
     const f1 = solveCandidate(model1, eqs, cand);
     if (!f1 || !withinBounds(f1, cand, bounds, present)) continue;
+    const kcalAim = eqs.find((e) => e.key === "kcal")?.aim ?? k.aim;
 
-    // Pass 2: lock rounded counts/volumes, re-solve the weighed lever ingredients.
-    const locked = applyFactors(p, f1, null, bounds);
-    const lockedCalc = calculateRecipe(locked, db);
-    const model2 = modelFrom(p, isMass, lockedCalc);
-    const present2 = new Set<Lever>(LEVERS.filter((l) => p.base.lines.some((line) => p.levers.get(line.id) === l && isMass(line))));
-    const cand2: Candidate = { ...cand, free: cand.free.filter((l) => present2.has(l)) };
-    const f2 = cand2.free.length === cand.free.length ? solveCandidate(model2, eqs, cand2) : f1;
-    if (!f2 || !withinBounds(f2, cand2, bounds, present2)) continue;
-
-    const final = applyFactors(p, f2, locked, bounds);
-    const calc = calculateRecipe(final, db);
-    const perMeal = perMealOf(calc);
-    const targets = targetResults(perMeal, preset);
-    if (!targets.every((t) => t.ok)) continue;
+    // Rounding in stages, so each stage's rounding is absorbed by the finer amounts after it:
+    // whole counts (cans, eggs, slices) first, tried both rounded down and up; then cups and
+    // spoons; then the weighed ingredients are solved one last time and rounded to the gram.
+    const combos = leverIdx.length <= 4 ? 1 << leverIdx.length : 1;
+    let best: { final: Recipe; calc: CalcResult; perMeal: Macros; targets: TargetResult[]; score: number } | null = null;
+    for (let m = 0; m < combos; m++) {
+      const near = applyFactors(p, f1, bounds);
+      const lockedA: Recipe = {
+        ...near,
+        lines: near.lines.map((line, i) => {
+          const j = leverIdx.indexOf(i);
+          if (j < 0 || combos === 1) return line;
+          const lever = p.levers.get(line.id) as Lever;
+          return { ...line, quantity: roundedEach({ ...line.quantity, amount: p.base.lines[i]!.quantity.amount * f1[lever] }, p.base.lines[i]!.quantity.amount, bounds[lever], ((m >> j) & 1) === 1) };
+        }),
+      };
+      const notCount = (l: IngredientLine) => !isCount(l);
+      const fA = solveWith(modelFrom(p, notCount, calculateRecipe(lockedA, db)), eqs, cand, presentWith(notCount), f1);
+      if (!fA) continue;
+      const lockedB = applyFactors(p, fA, bounds, lockedA, isCount);
+      const fB = solveWith(modelFrom(p, isMass, calculateRecipe(lockedB, db)), eqs, cand, presentWith(isMass), fA);
+      if (!fB) continue;
+      const final = applyFactors(p, fB, bounds, lockedB, (l) => !isMass(l), true);
+      const calc = calculateRecipe(final, db);
+      const perMeal = perMealOf(calc);
+      const targets = targetResults(perMeal, preset);
+      if (!targets.every((t) => t.ok)) continue;
+      // Closest to the calorie aim, keeping protein clear of the minimum, and rounding each count
+      // the shorter way when both work (so the recipe's proportions move least).
+      const drift = leverIdx.reduce((sum, i) => {
+        const exact = p.base.lines[i]!.quantity.amount * f1[p.levers.get(p.base.lines[i]!.id) as Lever];
+        return sum + (exact > 0 ? Math.abs(Math.log(lockedA.lines[i]!.quantity.amount / exact)) : 0);
+      }, 0);
+      const score = Math.abs(perMeal.kcal - kcalAim) + Math.max(0, proteinRange(preset).min + 1 - perMeal.protein) * 20 + drift * 10;
+      if (!best || score < best.score - 1e-9) best = { final, calc, perMeal, targets, score };
+    }
+    if (!best) continue;
+    const { final, calc, perMeal, targets } = best;
 
     const changes: LineChange[] = final.lines.map((line, i) => {
       const before = p.originalCalc.lines[i]!.grams / p.original.portions;
@@ -570,7 +635,8 @@ function tradeoffs(recipe: Recipe, preset: MacroPreset, db: FoodDb, bounds: Boun
   for (let d = KCAL_SEARCH.step; d <= KCAL_SEARCH.range; d += KCAL_SEARCH.step) {
     const found = [preset.kcal + d, preset.kcal - d].filter((k) => k > 0).map((kcal) => {
       const p2: MacroPreset = { ...preset, kcal };
-      const r = attempt(recipe, p2, db, bounds);
+      // Aimed at the new number itself, so the option comes to what its title says.
+      const r = attempt(recipe, p2, db, bounds, true);
       return "plan" in r ? { kcal, plan: r.plan } : null;
     }).find((x) => x !== null);
     if (found) {
@@ -588,7 +654,7 @@ function tradeoffs(recipe: Recipe, preset: MacroPreset, db: FoodDb, bounds: Boun
   // 4. Most protein that works at your calories.
   for (let g = Math.floor(preset.protein.grams) - 1; g >= Math.ceil(preset.protein.grams / 2); g--) {
     const p2: MacroPreset = { ...preset, protein: { ...preset.protein, grams: g } };
-    const r = attempt(recipe, p2, db, bounds);
+    const r = attempt(recipe, p2, db, bounds, true);
     if ("plan" in r) {
       r.plan.relaxation = { kind: "protein", grams: g };
       out.push({

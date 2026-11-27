@@ -1374,6 +1374,27 @@ export function parseRecipeText(text: string): ParsedRecipe {
     g.flags.push({ code: "suggested", severity: "check", message: "The steps leave some bacon grease in the pan: counted as about 1 tsp (4.5 g)." });
     ingredients.splice(ingredients.indexOf(bacon) + 1, 0, g);
   }
+  // "Season with salt and cracked pepper" with no salt or pepper in the list: give them an
+  // amount, so the list, the steps and the nutrition agree.
+  const said = steps.join(" ");
+  const many = (servings ?? 4) >= 3;
+  if (/\bsalt\b/i.test(said) && !ingredients.some((i) => /\bsalt\b/i.test(i.name))) {
+    const g = parseIngredientLine(many ? "1/2 tsp salt" : "1/4 tsp salt");
+    g.name = "salt";
+    g.flags.push({ code: "suggested", severity: "check", message: `The steps season with salt but the list gives no amount: counted as ${many ? "½" : "¼"} tsp. Change it to what you use.` });
+    ingredients.push(g);
+  }
+  const pepperSaid = said.match(/\b(?:(cracked|ground|black)\s+)?(?:black\s+)?pepper\b(?!\s*(?:flakes|sauce|jack))/gi)?.find((m, _k, all) => {
+    const at = said.search(new RegExp(m.replace(/\s+/g, "\\s+"), "i"));
+    const before = said.slice(Math.max(0, at - 14), at).toLowerCase();
+    return !/\b(?:red|green|bell|yellow|orange|sweet|chili|chilli|jalape\w*|poblano|cayenne)\s*$/.test(before) && all.length > 0;
+  });
+  if (pepperSaid && !ingredients.some((i) => /\b(?:black )?pepper\b/i.test(i.name) && !/\b(?:bell|red|green|yellow|orange|sweet|chili|chilli|jalape\w*|poblano|cayenne|flakes)\b/i.test(i.name))) {
+    const g = parseIngredientLine(many ? "1/4 tsp black pepper" : "1/8 tsp black pepper");
+    g.name = /cracked/i.test(pepperSaid) ? "cracked black pepper" : "black pepper";
+    g.flags.push({ code: "suggested", severity: "check", message: `The steps season with pepper but the list gives no amount: counted as ${many ? "¼" : "⅛"} tsp. Change it to what you use.` });
+    ingredients.push(g);
+  }
 
   const flags: ImportFlag[] = [];
   if (!title) flags.push({ code: "no_title", severity: "fix", message: "No recipe name found: enter one." });

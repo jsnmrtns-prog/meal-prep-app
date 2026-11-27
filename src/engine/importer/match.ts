@@ -80,6 +80,8 @@ const SYNONYMS: [RegExp, string][] = [
   [/\bcorn ?flakes\b/i, "cereals corn flakes"],
   [/\b(?:italian |panko |seasoned )?bread ?crumbs\b|\bpanko\b/i, "bread crumbs dry grated seasoned"],
   [/\bmirin\b/i, "sake"],
+  [/^(?!.*\b(?:mix|dry|powder)\b).*\balfredo(?: sauce)?\b/i, "sauce cheese ready-to-serve"],
+  [/\branch (?:seasoning|mix|dressing mix|packet|powder)\b|\bdry ranch\b/i, "seasoning mix dry taco original"],
   [/\bpico de gallo\b|\bpico\b/i, "sauce salsa ready-to-serve"],
   [/\barrabbiata\b|\bmarinara\b/i, "sauce pasta spaghetti marinara ready-to-serve"],
   [/\bandouille\b|\bsmoked sausage\b/i, "sausage smoked link sausage pork"],
@@ -187,6 +189,8 @@ const APPROXIMATE: [RegExp, string][] = [
   [/\bsumac\b/i, "USDA has no sumac (paprika used)"],
   [/\btzatziki\b/i, "USDA has no tzatziki (Greek yogurt used)"],
   [/\bmirin\b/i, "USDA has no mirin (sake used)"],
+  [/^(?!.*\b(?:mix|dry|powder)\b).*\balfredo(?: sauce)?\b/i, "USDA has no jarred alfredo sauce (ready-to-serve cheese sauce used, about the same calories)"],
+  [/\branch (?:seasoning|mix|dressing mix|packet|powder)\b|\bdry ranch\b/i, "USDA has no dry ranch mix (dry taco seasoning mix used, a similar dry seasoning blend)"],
   [/\blime zest\b|\bzest of (?:\d+ |a |one )?limes?\b/i, "USDA has no lime peel (lemon peel used)"],
 ];
 

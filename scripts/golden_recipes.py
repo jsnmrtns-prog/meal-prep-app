@@ -10,6 +10,7 @@ Writes tests/fixtures/golden-recipes-expected.json.
 """
 import csv
 import json
+import math
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -90,6 +91,9 @@ PACKAGES = {
     169736: ("package", 16 * OZ), 170471: ("package", 12 * OZ), 323697: ("package", 16 * OZ),
     328841: ("package", 16 * OZ), 171292: ("package", 8 * OZ), 172243: ("package", 30.0),
 }
+# Produce the fixtures count by the piece.
+BOUGHT_BY_PIECE = {169230}  # garlic, raw
+
 PORTION_PACKAGES = {  # (rule, USDA portion label, multiplier)
     171287: ("package", "large", 12), 746772: ("package", "cup", 8), 174074: ("package", "can", 1),
     169383: ("each", 'pepper, large (3-3/4" long, 3" dia)', 1),
@@ -132,6 +136,12 @@ def plan(recipe_lines, grams_by_id, portions, cook):
             rule, label, mult = PORTION_PACKAGES[fid]
             (amt, _, g), = [p for p in portions[fid] if p[1] == label]
             size = mult * g / amt
+        elif fid in BOUGHT_BY_PIECE and all(l["quantity"]["kind"] == "count" for l in recipe_lines if l["id"] in it["lines"]):
+            # Produce counted by the piece (garlic cloves) is bought by the piece.
+            rule, size = "each", None
+            first = next(l for l in recipe_lines if l["id"] in it["lines"])
+            piece = grams_for({**first, "quantity": {**first["quantity"], "amount": 1}}, portions)
+            it["count"] = math.ceil(it["grams"] / piece - 1e-9)
         else:
             rule, size = "other", None
         it["rule"] = rule

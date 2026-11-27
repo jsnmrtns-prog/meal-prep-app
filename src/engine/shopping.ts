@@ -11,7 +11,7 @@
 import type { CalcResult } from "./calculate.ts";
 import type { FoodDb } from "./fooddb.ts";
 import type { PackageEntry } from "./packages.ts";
-import { PANTRY_ROLES } from "./packages.ts";
+import { GRAMS_PER_LB as LB, PANTRY_ROLES } from "./packages.ts";
 import type { IngredientLine, Quantity, Recipe } from "./recipe.ts";
 import type { YieldDb, YieldEntry } from "./yields.ts";
 
@@ -180,6 +180,8 @@ export function buildShoppingList(
     const calcLine = calc.lines[i];
     if (!calcLine || calcLine.lineId !== recipeLine.id) throw new Error("Calculation doesn't match the recipe");
     if (recipeLine.food.kind === "builtin" && recipeLine.food.id === "water") return; // tap water isn't shopped for
+    // The grease left in the pan comes from the bacon: it's counted in the nutrition, not bought.
+    if (/\bleft in the pan\b/i.test(recipeLine.name)) return;
     const bought = asBought(recipeLine, calcLine.grams, db, yields);
     const line = bought.line;
     const plan = purchasePlanLine(line, bought.grams, yields);
@@ -205,11 +207,25 @@ export function buildShoppingList(
     // Counted pieces of a food the nutrition counts cooked (bacon slices): buy the same number of slices.
     const counted = lines.every((l) => l.quantity.kind === "count") && new Set(lines.map((l) => (l.quantity as { portionLabel: string }).portionLabel)).size === 1;
     const cookedFood = first.food.kind === "usda" && /\bcooked\b/i.test(db.get(first.food.fdcId).description);
-    if (counted && cookedFood && !pkg) {
+    const label0 = counted ? (first.quantity as { portionLabel: string }).portionLabel : "";
+    // Juice counted in fruit ("juice of ½ a lime"): buy whole fruit.
+    const juiceOf = counted && /\bjuice\b/i.test(first.name) ? /\b(lime|lemon|orange|grapefruit)\b/i.exec(`${label0} ${first.name}`)?.[1]?.toLowerCase() : undefined;
+    // Things counted by the piece (2 jalapeños, 2 cloves, 2 cans): buy that many.
+    const piece = counted && !pkg && (categoryFor(first, db) === "Produce" || /^(?:cans?|jars?|bottles?|cartons?|packets?|envelopes?|boxes|box|bags?|blocks?|tubs?|heads?|bunch(?:es)?|wedges?|slices?|tortillas?|wraps?|buns?)\b/i.test(label0));
+    if (juiceOf) {
+      const count = lines.reduce((s, l) => s + l.quantity.amount, 0);
+      buy = { kind: "each", label: juiceOf, count: Math.ceil(count - 1e-9), eachGrams: usableGrams / Math.max(count, 1e-9), verified: false };
+      notes.push(`For ${Math.round(usableGrams)} g of juice (or use bottled ${juiceOf} juice).`);
+    } else if (counted && cookedFood && !pkg) {
       const label = (first.quantity as { portionLabel: string }).portionLabel.replace(/\s+cooked$/i, "").replace(/\s*\(.*$/, "");
       const count = lines.reduce((s, l) => s + l.quantity.amount, 0);
       buy = { kind: "each", label, count: Math.ceil(count - 1e-9), eachGrams: usableGrams / count, verified: false };
       notes.push(`Counted by the ${label}: buy at least ${Math.ceil(count - 1e-9)} ${label}s.`);
+    } else if (piece) {
+      const container = /^(cans?|jars?|bottles?|cartons?|packets?|envelopes?|box(?:es)?|bags?|blocks?|tubs?|heads?|bunch(?:es)?|wedges?|slices?|tortillas?|wraps?|buns?)\b/i.exec(label0)?.[1];
+      const label = (container ? container.replace(/(?:es|s)$/i, (m) => (/^(?:box|bunch)/i.test(container) ? "" : m === "es" ? "e" : "")) : label0.replace(/\s*\(.*$/, "").replace(/,.*$/, "")).trim().toLowerCase();
+      const count = lines.reduce((s, l) => s + l.quantity.amount, 0);
+      buy = { kind: "each", label, count: Math.ceil(count - 1e-9), eachGrams: usableGrams / count, verified: false };
     } else if (pkg && pkg.rule.kind === "package") {
       const size = quantityGrams(pkg.rule.size, first, db);
       const count = packagesNeeded(purchaseGrams, size);
@@ -219,7 +235,11 @@ export function buildShoppingList(
         notes.push(`Only ${Math.round(overflow * 10) / 10} g more than ${count - 1} package${count > 2 ? "s" : ""}: check whether the recipe amount was rounded.`);
       }
     } else if (pkg && pkg.rule.kind === "by_weight") {
-      buy = { kind: "by_weight", grams: purchaseGrams, verified: pkg.verified };
+      // Rounded up to the next ¼ lb, the way it's sold; the recipe weight is what goes in.
+      const quarter = LB / 4;
+      const grams = Math.ceil(purchaseGrams / quarter - 1e-6) * quarter;
+      buy = { kind: "by_weight", grams, verified: pkg.verified };
+      if (grams - purchaseGrams > 1) notes.push(`The recipe uses ${Math.round(usableGrams)} g; weigh it out after trimming.`);
     } else if (pkg && pkg.rule.kind === "each") {
       const each = quantityGrams({ kind: "count", amount: 1, portionLabel: pkg.rule.portionLabel }, first, db);
       buy = { kind: "each", label: pkg.rule.label, count: packagesNeeded(purchaseGrams, each), eachGrams: each, verified: pkg.verified };

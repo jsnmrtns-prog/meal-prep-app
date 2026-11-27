@@ -471,7 +471,10 @@ function consistencyAudit(recipe: Recipe, calc: CalcResult, db: FoodDb, plan: Pl
       if (!b.verified) typical.push(`${item.name} (${b.label})`);
     } else if (b.kind === "each") {
       if (b.count * b.eachGrams < item.purchaseGrams - eps) fails.push(`"${item.name}": ${b.count} × ${b.label} doesn't cover ${item.purchaseGrams} g.`);
-    } else if (b.kind === "by_weight" || b.kind === "pantry" || b.kind === "unknown_package") {
+    } else if (b.kind === "by_weight") {
+      // Rounded up to the next ¼ lb: enough, and less than ¼ lb over.
+      if (b.grams < item.purchaseGrams - eps || b.grams > item.purchaseGrams + 453.59237 / 4 + eps) fails.push(`"${item.name}": amount to buy doesn't match the purchase total.`);
+    } else if (b.kind === "pantry" || b.kind === "unknown_package") {
       if (Math.abs(b.grams - item.purchaseGrams) > eps) fails.push(`"${item.name}": amount to buy doesn't match the purchase total.`);
       if (b.kind === "unknown_package") noPackage.push(item.name);
     }

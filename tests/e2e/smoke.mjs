@@ -242,7 +242,7 @@ await check("nutrition report shows status, printed comparison, sources and chec
   assert.equal(await page.getByTestId("audit-5").locator(".badge").textContent(), "Passed, notes");
   const shop = page.getByTestId("shopping");
   await shop.getByText("1 × 2 lb bag").waitFor();
-  await shop.getByText("1 lb 9.0 oz by weight").waitFor();
+  await shop.getByText("about 1 lb 12 oz (the recipe uses 1 lb 9 oz)").waitFor(); // rounded up to the next ¼ lb
   await shop.getByText("1 × dozen large eggs").waitFor();
   await shop.getByText("Pantry: check you have these").waitFor();
   assert.equal(await shop.getByText("cold water").count(), 0);
