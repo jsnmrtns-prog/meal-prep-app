@@ -40,7 +40,7 @@ function inspect(page: number, text: string): PageInfo {
   return {
     page,
     text,
-    title: r.title,
+    title: r.title && /[a-z]{3}/i.test(r.title) ? r.title : null,
     // Count only real lines: a nutrition panel's "53g" has no food name.
     ingredients: r.ingredients.filter((x) => /[a-z]{3}/i.test(x.name)).length,
     steps: r.steps.length,
@@ -126,6 +126,11 @@ export function findRecipes(pageTexts: string[]): BookRecipe[] {
       used.push(next);
       i++;
       text = used.map((u) => u.text).join("\n\n");
+    } else if (next && p.steps === 0 && next.title === null && !next.hasIngredientHeading && next.ingredients > 0 && (PAGE_OF.test(p.text) || /^\s*https?:\/\/\S+\s*$/m.test(p.text))) {
+      // A web page printed to PDF where the ingredient list runs over to the next page, then the steps.
+      used.push(next);
+      i++;
+      text = `${trimFooter(used.slice(0, -1).map((u) => u.text).join("\n\n")).join("\n").replace(/\s+$/, "")}\n${trimFooter(next.text).join("\n").replace(/^\s*[:.]\s*\n/, "")}`;
     } else if (next && p.steps > 0 && next.title === null && !next.hasIngredientHeading && !isIntroPage(next) && (PAGE_OF.test(p.text) || /^\s*https?:\/\/\S+\s*$/m.test(p.text))) {
       // A web page printed to PDF: the ingredient and step columns both carry on to the next page.
       used.push(next);

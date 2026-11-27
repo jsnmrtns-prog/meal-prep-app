@@ -169,3 +169,17 @@ Page 2 of 2`;
   assert.equal(r.steps.length, 3);
   assert.match(r.steps[1]!, /until the rice is tender, about 20 minutes more\.$/);
 });
+
+test("a web page printed to PDF whose ingredient list runs onto page 2 before the steps keeps page 1's ingredients", () => {
+  const page1 = `Quick Turkey Bowl\n\nServings: 1\n\nIngredients\n1 cup cooked rice\n1 tbsp olive oil\n0.5 onion diced\n\nhttps://www.example.com/print/quick-turkey-bowl\n11/27/26, 9 23 AM\nPage 1 of 2`;
+  const page2 = `:\n0.33 pound lean ground turkey\n0.25 cup tamari\n0.5 zucchini diced\n0.33 small can kidney beans drained and rinsed well\n\nInstructions\n1. Cook the rice.\n2. Brown the turkey with the onion and zucchini.\n3. Add the beans and tamari.\n\nhttps://www.example.com/print/quick-turkey-bowl\n11/27/26, 9 23 AM\nPage 2 of 2`;
+  const found = findRecipes([page1, page2]);
+  assert.equal(found.length, 1);
+  const r = parseRecipeText(found[0]!.text);
+  assert.equal(r.title, "Quick Turkey Bowl");
+  assert.deepEqual(r.ingredients.map((i) => i.name), ["cooked rice", "olive oil", "onion", "lean ground turkey", "tamari", "zucchini", "canned kidney beans"]);
+  assert.equal(r.ingredients[6]!.prep, "drained and rinsed well");
+  const top = (n: string) => suggestFoods(n, db, 1)[0]?.description ?? "";
+  assert.match(top("tamari"), /^Soy sauce made from soy \(tamari\)/);
+  assert.match(top("zucchini"), /^Squash, summer, zucchini/);
+});

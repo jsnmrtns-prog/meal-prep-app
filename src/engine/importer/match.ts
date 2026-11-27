@@ -31,6 +31,8 @@ const SYNONYMS: [RegExp, string][] = [
   [/\bsesame seeds?\b/i, "seeds sesame seeds whole dried"],
   [/^(?!.*\bcooked\b).*\b(?:mixed frozen|frozen mixed|stir[- ]fry|mixed) (?:vegetables|veggies|veg)\b/i, "vegetables mixed frozen unprepared"],
   // Names cookbooks use that USDA files under another word.
+  [/\btamari\b/i, "soy sauce made from soy tamari"],
+  [/^(?!.*\bbaby\b).*\bzucchini\b/i, "squash summer zucchini includes skin raw"],
   [/\b(?:low|reduced|less)[- ]sodium\b.*\b(?:chicken )?(?:bone )?(?:broth|stock)\b/i, "soup chicken broth less/reduced sodium ready to serve"],
   [/\bchicken (?:bone )?(?:broth|stock)\b|\bbone broth\b/i, "soup chicken broth ready-to-serve"],
   [/\b(?:light|lite|reduced[- ]fat|low[- ]fat)\b.*\blaughing cow\b|\blaughing cow\b.*\b(?:light|lite)\b/i, "cheese cream low fat"],

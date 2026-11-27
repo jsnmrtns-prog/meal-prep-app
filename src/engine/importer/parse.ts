@@ -160,17 +160,17 @@ addUnit({ kind: "volume", unit: "l" }, "l", "liter", "liters", "litre", "litres"
 const COUNT_NOUNS = new Set([
   "clove", "cloves", "can", "cans", "jar", "jars", "packet", "packets", "package", "packages", "pkg", "pkgs",
   "bunch", "bunches", "head", "heads", "stalk", "stalks", "sprig", "sprigs", "slice", "slices", "piece", "pieces",
-  "pinch", "pinches", "dash", "dashes", "handful", "handfuls", "stick", "sticks", "bag", "bags", "box", "boxes",
+  "pinch", "pinches", "dash", "dashes", "handful", "handfuls", "fistful", "fistfuls", "stick", "sticks", "bag", "bags", "box", "boxes",
   "container", "containers", "fillet", "fillets", "breast", "breasts", "thigh", "thighs", "envelope", "envelopes",
   "scoop", "scoops", "drop", "drops", "splash", "drizzle", "sheet", "sheets", "leaf", "leaves", "ear", "ears",
   "serving", "servings", "bundle", "bundles", "knob", "knobs", "thumb", "thumbs", "wedge", "wedges", "tin", "tins", "carton", "cartons", "pouch", "pouches", "tub", "tubs", "bottle", "bottles", "cube", "cubes",
 ]);
 const SIZE_WORDS = new Set(["large", "medium", "small", "extra-large", "jumbo", "extra large"]);
 /** Count nouns that are vague amounts rather than measurable units. */
-const VAGUE = new Set(["pinch", "pinches", "dash", "dashes", "handful", "handfuls", "splash", "drizzle", "drop", "drops"]);
+const VAGUE = new Set(["pinch", "pinches", "dash", "dashes", "handful", "handfuls", "fistful", "fistfuls", "splash", "drizzle", "drop", "drops"]);
 
 const singular = (noun: string) => {
-  const map: Record<string, string> = { bundle: "bunch", bundles: "bunch", leaves: "leaf", boxes: "box", bunches: "bunch", pinches: "pinch", dashes: "dash", pkgs: "package", pkg: "package", packages: "package" };
+  const map: Record<string, string> = { bundle: "bunch", bundles: "bunch", fistful: "handful", fistfuls: "handful", leaves: "leaf", boxes: "box", bunches: "bunch", pinches: "pinch", dashes: "dash", pkgs: "package", pkg: "package", packages: "package" };
   if (map[noun]) return map[noun]!;
   return noun.endsWith("s") && !noun.endsWith("ss") ? noun.slice(0, -1) : noun;
 };
@@ -581,7 +581,7 @@ export function parseIngredientLine(rawLine: string, group: string | null = null
   // "black beans (rinsed)": beans that are drained or rinsed come from a can.
   if (/\b(?:beans|chickpeas|garbanzos?)\b/i.test(name) && /\b(?:rinsed|drained)\b/i.test(prep ?? "") && !/\b(?:canned|dried|dry|cooked)\b/i.test(name)) name = `canned ${name}`;
   // Prep words after the name without a comma: "black beans drained and rinsed".
-  const tail = name.match(new RegExp(`\\s+((?:${PREP_TAIL})(?:\\s*(?:,|and|&)\\s*(?:${PREP_TAIL}))*)$`, "i"));
+  const tail = name.match(new RegExp(`\\s+((?:${PREP_TAIL})(?:\\s*(?:,|and|&)\\s*(?:${PREP_TAIL}))*(?:\\s+(?:well|thoroughly|well-drained))?)$`, "i"));
   if (tail && tail.index! > 0) {
     prep = [tail[1]!, prep].filter(Boolean).join(", ");
     name = name.slice(0, tail.index).trim();
