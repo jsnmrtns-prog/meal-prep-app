@@ -213,7 +213,7 @@ export function CompareScreen({ id }: { id: string }): ReactElement {
     return cols;
   }, [engine, saved, settings]);
 
-  if (!saved) return <><BackLink href="#/recipes">My Recipes</BackLink><p className="lead">Recipe not found.</p></>;
+  if (!saved) return <><BackLink href="#/recipes">Recipes</BackLink><p className="lead">Recipe not found.</p></>;
   if (error) return <p className="warning">Couldn't load the nutrition data: {error}</p>;
   const back = <BackLink href={`#/recipes/${encodeURIComponent(id)}`}>{saved.recipe.name}</BackLink>;
   if (!columns) return <>{back}<p className="lead">Calculating…</p></>;
@@ -302,7 +302,7 @@ export function AdjustScreen({ id, presetId }: { id: string; presetId: string | 
     }
   }, [engine, saved, settings, preset]);
 
-  if (!saved) return <><BackLink href="#/recipes">My Recipes</BackLink><p className="lead">Recipe not found.</p></>;
+  if (!saved) return <><BackLink href="#/recipes">Recipes</BackLink><p className="lead">Recipe not found.</p></>;
   if (error) return <p className="warning">Couldn't load the nutrition data: {error}</p>;
   const back = <BackLink href={`#/recipes/${encodeURIComponent(id)}${presetId ? `/${presetId}` : ""}`}>{saved.recipe.name}</BackLink>;
   if (!start || !engine) return <>{back}<p className="lead">Calculating…</p></>;

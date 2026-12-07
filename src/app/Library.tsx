@@ -103,7 +103,7 @@ export function RecipeLibrary(): ReactElement {
           {recipes.length > 0 && shown.length === 0 && <div className="empty"><p>No recipe matches. Try another word or tap All.</p></div>}
           {shown.map((i) => <LibraryRow key={i.saved.id} item={i} calculating={!engine} />)}
         </div>
-        <p className="footnote">Values are per serving at the recipe's own amounts, with your preferences applied. Open a recipe and pick a preset to scale it.</p>
+        <p className="footnote">Values are per serving at the recipe's own amounts, with your preferences applied. Open a recipe to pick how many meals and a meal plan.</p>
       </section>
     </>
   );

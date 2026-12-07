@@ -36,7 +36,7 @@ export interface Settings {
 
 export interface ShoppingSelection {
   /** option: the title of the option picked on the recipe page (e.g. "Change to 870 kcal per meal"), so the list uses the same plan. */
-  entries: { recipeId: string; presetId: string | null; option?: string | null }[];
+  entries: { recipeId: string; presetId: string | null; option?: string | null; /** Meals to make, when you changed it from the plan's (or the recipe's) number. */ meals?: number }[];
   /** Keys of items ticked off while shopping. */
   checked: string[];
   /** Your own extra items (snacks, drinks…), as you typed them; ticked with key "extra-<id>". */
@@ -63,6 +63,9 @@ export interface SavedRecipe {
   /** Your own notes ("cook liked this one", "double the hot sauce"); shown on the recipe and printed in the package. */
   cookNotes?: string;
 }
+
+/** The most meals one batch can be set to. */
+export const MAX_MEALS = 40;
 
 /** Longest note kept, so a pasted essay can't bloat a backup. */
 export const MAX_NOTE_LENGTH = 2000;
@@ -301,7 +304,7 @@ export function settingsProblems(s: unknown): string[] {
   if (typeof s.onboarded !== "boolean") e.push("Setup flag is damaged");
   if (s.shopping !== undefined) {
     const sh = s.shopping;
-    if (!isObj(sh) || !Array.isArray(sh.entries) || !sh.entries.every((x: unknown) => isObj(x) && isStr(x.recipeId) && (x.presetId === null || isStr(x.presetId)) && (x.option === undefined || x.option === null || isStr(x.option))) || !isStrArr(sh.checked) || (sh.extras !== undefined && !(Array.isArray(sh.extras) && sh.extras.every((x: unknown) => isObj(x) && isStr(x.id) && isStr(x.text))))) e.push("The shopping list is damaged");
+    if (!isObj(sh) || !Array.isArray(sh.entries) || !sh.entries.every((x: unknown) => isObj(x) && isStr(x.recipeId) && (x.presetId === null || isStr(x.presetId)) && (x.option === undefined || x.option === null || isStr(x.option)) && (x.meals === undefined || (isNum(x.meals) && Number.isInteger(x.meals) && x.meals >= 1 && x.meals <= MAX_MEALS))) || !isStrArr(sh.checked) || (sh.extras !== undefined && !(Array.isArray(sh.extras) && sh.extras.every((x: unknown) => isObj(x) && isStr(x.id) && isStr(x.text))))) e.push("The shopping list is damaged");
   }
   return e;
 }

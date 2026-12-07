@@ -87,7 +87,7 @@ await check("a new device starts blank: the setup makes your first meal plan, wi
   try {
     await p.goto(url);
     await p.getByTestId("onboarding").waitFor();
-    await p.getByRole("button", { name: "Next" }).click();
+    await p.getByRole("button", { name: "Set up (1 minute)" }).click();
     await p.getByRole("button", { name: "No allergies, next" }).click();
     await p.getByText("Your meal plan").waitFor();
     assert.equal(await p.getByLabel("Calories per meal").inputValue(), "750");
@@ -95,11 +95,11 @@ await check("a new device starts blank: the setup makes your first meal plan, wi
     await p.getByLabel("Protein per meal").fill("60");
     await p.screenshot({ path: join(outDir, "onboarding-plan.png"), animations: "disabled" });
     await p.getByRole("button", { name: "Next" }).click();
-    await p.getByText("How it works").waitFor();
+    await p.getByRole("heading", { name: "How it works" }).waitFor();
     assert.equal(await p.getByTestId("guide").locator("li").count(), 5);
     await p.screenshot({ path: join(outDir, "onboarding-guide.png"), animations: "disabled" });
     await p.getByRole("button", { name: "Start using the app" }).click();
-    await p.getByRole("button", { name: "Import a recipe" }).waitFor();
+    await p.getByTestId("home-add").waitFor();
     await p.getByText("700 kcal · at least 60 g protein · at least 50 g carbs · 6 meals", { exact: false }).waitFor();
     await p.goto(`${url}#/recipes`);
     await p.getByText("No recipes yet", { exact: false }).waitFor();
@@ -116,7 +116,7 @@ await page.goto(`${url}?seed=demo`);
 await check("first run shows setup, then the home screen", async () => {
   await page.getByTestId("onboarding").waitFor();
   await page.screenshot({ path: join(outDir, "onboarding.png"), animations: "disabled" });
-  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Set up (1 minute)" }).click();
   await page.getByText("Any food allergies?").waitFor();
   await page.getByRole("button", { name: "No allergies, next" }).click();
   await page.getByText("Light garlic", { exact: false }).waitFor();
@@ -124,12 +124,12 @@ await check("first run shows setup, then the home screen", async () => {
   await page.getByTestId("guide").waitFor();
   await page.getByRole("button", { name: "Start using the app" }).click();
   await page.getByRole("heading", { level: 1, name: "Macrosmith" }).waitFor();
-  await page.getByRole("button", { name: "Import a recipe" }).waitFor();
+  await page.getByTestId("home-add").waitFor();
   await page.screenshot({ path: join(outDir, "home.png"), animations: "disabled" });
   // The same guide stays in Settings.
   await page.goto(`${url}#/settings`);
   await page.getByRole("link", { name: "How to use the app" }).click();
-  await page.getByRole("heading", { level: 1, name: "How to Use" }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "How to use" }).waitFor();
   assert.equal(await page.getByTestId("guide").locator("li").count(), 5);
   await page.screenshot({ path: join(outDir, "settings-guide.png"), animations: "disabled" });
   await page.goto(`${url}#/home`);
@@ -141,9 +141,9 @@ await check("install hint shows in a Safari tab", async () => {
 
 await check("all five tabs navigate", async () => {
   const tabs = [
-    ["Import", "Import Recipe"],
-    ["My Recipes", "My Recipes"],
-    ["Shopping", "Shopping List"],
+    ["Add a recipe", "Add a recipe"],
+    ["Recipes", "Recipes"],
+    ["Shopping", "Shopping list"],
     ["Settings", "Settings"],
     ["Home", "Macrosmith"],
   ];
@@ -152,6 +152,13 @@ await check("all five tabs navigate", async () => {
     await page.getByRole("heading", { level: 1, name: title }).waitFor();
   }
 });
+
+/** The recipe page's More menu holds Edit, Versions, Delete and the tools. */
+async function openMenu(p) {
+  const d = p.getByTestId("recipe-menu");
+  await d.waitFor();
+  if (!(await d.evaluate((e) => e.open))) await d.locator("summary").click();
+}
 
 /** Answer every line under "Needs you": pick the first USDA size, or enter 100 g, then tick it. */
 async function clearNeeds() {
@@ -179,8 +186,8 @@ async function openTextBox() {
 }
 
 await check("home import button opens the Import tab", async () => {
-  await page.getByRole("button", { name: "Import a recipe" }).click();
-  await page.getByRole("heading", { level: 1, name: "Import Recipe" }).waitFor();
+  await page.getByTestId("home-add").click();
+  await page.getByRole("heading", { level: 1, name: "Add a recipe" }).waitFor();
   await page.screenshot({ path: join(outDir, "import.png"), animations: "disabled" });
 });
 
@@ -199,7 +206,7 @@ await check("settings shows the USDA database and citation", async () => {
 
 await check("food lookup finds chicken breast and shows USDA values", async () => {
   await page.getByRole("link", { name: "Look up a food" }).click();
-  await page.getByRole("heading", { level: 1, name: "Food Lookup" }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "Food lookup" }).waitFor();
   await page.getByLabel("Search foods").fill("chicken breast boneless skinless raw");
   await page.getByRole("link", { name: /Chicken, breast, boneless, skinless, raw/ }).first().waitFor();
   await page.screenshot({ path: join(outDir, "food-search.png"), animations: "disabled" });
@@ -247,7 +254,7 @@ await check("nutrition report shows status, printed comparison, sources and chec
   await shop.getByText("Pantry: check you have these").waitFor();
   assert.equal(await shop.getByText("cold water").count(), 0);
   await page.getByTestId("per-container").getByText("15.1 oz (428 g)").waitFor();
-  assert.equal(await page.locator(".tab--active").textContent(), "My Recipes");
+  assert.equal(await page.locator(".tab--active").textContent(), "Recipes");
   await page.screenshot({ path: join(outDir, "report.png"), animations: "disabled", fullPage: true });
 });
 
@@ -274,25 +281,25 @@ await check("the recipe opens on a simple cooking view: summary, ingredients, st
   await page.getByTestId("recipe-summary").getByText(/^Chicken thighs with white rice and mixed vegetables/).waitFor();
   await page.getByTestId("recipe-summary").getByText(/Stove · Asian-style/).waitFor();
   await cook.getByText("Makes 5 containers", { exact: false }).waitFor();
-  await cook.getByText("588 kcal", { exact: false }).waitFor();
+  await page.getByTestId("per-meal-tiles").locator(".tile--kcal").getByText("588").waitFor();
   assert.ok((await page.getByTestId("cook-ingredients").locator(".row").count()) >= 10);
   assert.ok((await page.getByTestId("cook-steps").locator(".amt").count()) >= 5, "amounts are written into the steps");
   assert.equal(await page.getByTestId("shopping-fold").getAttribute("open"), null, "shopping list starts folded");
   assert.equal(await page.getByTestId("details-fold").getAttribute("open"), null, "nutrition & checks start folded");
   await page.screenshot({ path: join(outDir, "cook-view.png"), animations: "disabled", fullPage: true });
-  await page.getByTestId("preset-picker").getByRole("link", { name: "850 kcal" }).click();
+  await page.getByTestId("preset-picker").getByRole("radio", { name: /850 kcal/ }).click();
   await page.getByTestId("cook-summary").getByText("Makes 6 containers", { exact: false }).waitFor();
-  await page.getByTestId("cook-summary").getByText(/kcal ✓/).waitFor();
+  await page.getByTestId("per-meal-tiles").locator(".tile--kcal").getByText("Met").waitFor();
   await page.screenshot({ path: join(outDir, "cook-view-850.png"), animations: "disabled", fullPage: true });
   await page.evaluate(() => sessionStorage.removeItem("keepFoldsClosed"));
 });
 
 await check("teriyaki at 750 kcal: thighs leave no room for 50 g carbs, so options are offered; chicken breast meets every target", async () => {
   await page.goto(`${url}#/recipes/teriyaki-chicken-fried-rice`);
-  await page.getByTestId("preset-picker").getByRole("link", { name: "750 kcal" }).click();
+  await page.getByTestId("preset-picker").getByRole("radio", { name: /750 kcal/ }).click();
   await page.getByTestId("preset-line").getByText(/Standard Meal Prep/).waitFor();
   await page.getByTestId("conflict").getByText(/there isn't room for at least 50 g carbs within 750 kcal/).waitFor();
-  assert.equal(await page.locator('.seg__item--active').textContent(), "750 kcal");
+  assert.match(await page.locator(".plan-chip--on").textContent(), /750 kcal/);
   await page.screenshot({ path: join(outDir, "scaled-750.png"), animations: "disabled", fullPage: true });
   await page.getByTestId("options").getByRole("button", { name: /Use chicken breast instead of thighs/ }).click();
   await page.getByTestId("picked-option").getByText("Option: Use chicken breast instead of thighs").waitFor();
@@ -320,7 +327,7 @@ await check("taco scaled to 850 kcal meets the targets", async () => {
 await check("M5 gate: a typed-in recipe is verified and still there after reopening", async () => {
   await page.goto(`${url}#/recipes`);
   await page.getByRole("button", { name: "New recipe" }).click();
-  await page.getByRole("heading", { level: 1, name: "New Recipe" }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "New recipe" }).waitFor();
   await page.getByLabel("Recipe name").fill("Chicken and Rice Bowl");
   await page.getByLabel("Servings").fill("4");
   await page.getByLabel("Step 1").fill("Cook the white rice according to the package.");
@@ -360,10 +367,10 @@ await check("M5 gate: a typed-in recipe is verified and still there after reopen
 
 await check("editing keeps the previous version, and it can be restored", async () => {
   await page.getByTestId("library").getByRole("link", { name: /Chicken and Rice Bowl/ }).click();
-  await page.getByTestId("recipe-actions").getByRole("link", { name: "Edit" }).click();
+  await openMenu(page); await page.getByTestId("recipe-actions").getByRole("link", { name: "Edit" }).click();
   await page.getByLabel("Servings").fill("5");
   await page.getByRole("button", { name: "Save recipe" }).click();
-  await page.getByTestId("recipe-actions").getByRole("link", { name: "Versions (1)" }).click();
+  await openMenu(page); await page.getByTestId("recipe-actions").getByRole("link", { name: "Versions (1)" }).click();
   await page.getByText("4 servings", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Restore" }).click();
   await page.getByRole("heading", { level: 1, name: "Recipe" }).waitFor();
@@ -372,8 +379,8 @@ await check("editing keeps the previous version, and it can be restored", async 
 
 await check("a new preset can be made and used to scale a recipe", async () => {
   await page.goto(`${url}#/settings/presets`);
-  await page.getByRole("button", { name: "New preset" }).click();
-  await page.getByRole("heading", { level: 1, name: "Edit Preset" }).waitFor();
+  await page.getByRole("button", { name: "New meal plan" }).click();
+  await page.getByRole("heading", { level: 1, name: "Edit meal plan" }).waitFor();
   await page.getByLabel("Preset name").fill("Lean cut");
   await page.getByLabel("Calories per meal").fill("600");
   await page.getByLabel("Protein grams").fill("60");
@@ -381,7 +388,7 @@ await check("a new preset can be made and used to scale a recipe", async () => {
   await page.getByRole("button", { name: "Save" }).click();
   await page.getByText("Saved on this device.").waitFor();
   await page.goto(`${url}#/recipes/chicken-and-rice-bowl`);
-  await page.getByTestId("preset-picker").locator("select").selectOption({ label: "Lean cut (600 kcal)" });
+  await page.getByTestId("preset-picker").getByRole("radio", { name: /Lean cut/ }).click();
   await page.getByTestId("preset-line").getByText(/Lean cut: 600 kcal · at least 60 g protein · 5 meals/).waitFor();
   assert.equal(await page.getByTestId("target-kcal").locator(".badge").textContent(), "Met");
   assert.equal(await page.getByTestId("target-protein").locator(".badge").textContent(), "Met");
@@ -419,7 +426,7 @@ await check("backup exports, a damaged file is refused, and restore brings data 
   // Delete the recipe, then restore it from the backup.
   await page.goto(`${url}#/recipes/chicken-and-rice-bowl`);
   page.once("dialog", (d) => d.accept());
-  await page.getByTestId("recipe-actions").getByRole("button", { name: "Delete" }).click();
+  await openMenu(page); await page.getByTestId("recipe-actions").getByRole("button", { name: "Delete" }).click();
   await page.getByTestId("library").waitFor();
   assert.equal(await page.getByTestId("library").getByRole("link", { name: /Chicken and Rice Bowl/ }).count(), 0);
   await page.goto(`${url}#/settings/backup`);
@@ -445,7 +452,7 @@ await check("M6: a pasted web recipe is read, every line checked, and saved with
   await openTextBox();
   await page.getByLabel("Recipe text").fill(text);
   await page.getByRole("button", { name: "Read recipe" }).click();
-  await page.getByRole("heading", { level: 1, name: "Check the Import" }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "Check the recipe" }).waitFor();
   assert.equal(await page.getByLabel("Recipe name").inputValue(), "Chicken Burrito Bowls");
   assert.equal(await page.getByLabel("Servings").inputValue(), "4");
   // Only the lines that need you are open; the rest start ticked and folded into one short list.
@@ -479,7 +486,7 @@ await check("importing a recipe you already have offers to replace it, and you e
   await openTextBox();
   await page.getByLabel("Recipe text").fill(text);
   await page.getByRole("button", { name: "Read recipe" }).click();
-  await page.getByRole("heading", { level: 1, name: "Check the Import" }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "Check the recipe" }).waitFor();
   const dup = page.getByTestId("duplicate");
   await dup.getByText("You already have “Chicken Burrito Bowls”.").waitFor();
   assert.equal(await dup.getByRole("radio", { name: "Replace it" }).getAttribute("aria-checked"), "true");
@@ -488,7 +495,7 @@ await check("importing a recipe you already have offers to replace it, and you e
   await page.getByRole("button", { name: "Save recipe" }).click();
   await page.getByRole("heading", { level: 1, name: "Recipe" }).waitFor();
   await page.goto(`${url}#/recipes`);
-  await page.getByRole("heading", { level: 1, name: "My Recipes" }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "Recipes" }).waitFor();
   await page.screenshot({ path: join(outDir, "recipes-after-dup.png"), animations: "disabled", fullPage: true });
   assert.equal(await page.getByText("Chicken Burrito Bowls", { exact: true }).count(), 1);
 });
@@ -496,7 +503,7 @@ await check("importing a recipe you already have offers to replace it, and you e
 await check("M6: a PDF with two columns of ingredients opens straight into the review", async () => {
   await page.goto(`${url}#/import`);
   await page.getByLabel("Recipe file").setInputFiles(new URL("../fixtures/import-files/two-column.pdf", import.meta.url).pathname);
-  await page.getByRole("heading", { level: 1, name: "Check the Import" }).waitFor({ timeout: 20000 });
+  await page.getByRole("heading", { level: 1, name: "Check the recipe" }).waitFor({ timeout: 20000 });
   await page.getByTestId("review-sure").getByRole("button", { name: /look right/ }).click();
   assert.equal(await page.locator('[data-testid^="review-row-"]').count(), 9);
   assert.equal(await page.getByLabel("Recipe name").inputValue(), "SPICY CHICKEN PASTA");
@@ -518,7 +525,7 @@ await check("M6: a whole cookbook PDF becomes a list of its recipes; one opens i
   await page.getByLabel("Search recipes").fill("wraps");
   assert.equal(await list.getByText("Lemon Herb Turkey Rice Bowls").count(), 0);
   await list.getByText("Smoky Chicken Wraps").click();
-  await page.getByRole("heading", { level: 1, name: "Check the Import" }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "Check the recipe" }).waitFor();
   assert.equal(await page.getByLabel("Recipe name").inputValue(), "Smoky Chicken Wraps");
   // The book stays listed on the Import screen.
   await page.goto(`${url}#/import`);
@@ -532,7 +539,7 @@ await check("cookbook-style text: groups, steps and the Accept button for lines 
   await openTextBox();
   await page.getByLabel("Recipe text").fill(text);
   await page.getByRole("button", { name: "Read recipe" }).click();
-  await page.getByRole("heading", { level: 1, name: "Check the Import" }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "Check the recipe" }).waitFor();
   const needs = await page.getByTestId("review-needs").locator('[data-testid^="review-row-"]').count();
   assert.ok(needs <= 3, `${needs} of 13 lines need you`);
   await page.getByTestId("review-sure").getByText(`${13 - needs} lines look right`).waitFor();
@@ -550,7 +557,7 @@ await check("M6: the AI shortcut shows the prompt and checks a pasted AI reply",
   await openTextBox();
   await page.getByLabel("Recipe text").fill(reply);
   await page.getByRole("button", { name: "Read recipe" }).click();
-  await page.getByRole("heading", { level: 1, name: "Check the Import" }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "Check the recipe" }).waitFor();
   assert.equal(await page.getByLabel("Recipe name").inputValue(), "Mom's chicken & rice");
   await page.getByTestId("review-row-3").getByText(/The AI read this as 2 cups, but the app reads 3 cup/).waitFor();
   await page.getByTestId("recipe-flags").getByText(/The AI wasn't sure/).waitFor();
@@ -566,8 +573,8 @@ await check("shopping list: add recipes at a plan, they combine into one list by
   await page.goto(`${url}#/shopping`);
   await page.getByTestId("shopping-empty").waitFor();
   await page.goto(`${url}#/recipes/teriyaki-chicken-fried-rice/higher-850`);
-  await page.getByTestId("add-to-list").getByText("Add to shopping list (850 kcal)").click();
-  await page.getByTestId("add-to-list").getByText("✓ On your shopping list (850 kcal)").waitFor();
+  await page.getByTestId("add-to-list").getByText("Add to list").click();
+  await page.getByTestId("add-to-list").getByText("On your shopping list").waitFor();
   // An option picked on the recipe page is the plan the shopping list uses, and the page reopens on it.
   const opts = page.getByTestId("options").locator("button.option");
   assert.ok((await opts.count()) > 0, "the recipe has other options");
@@ -580,21 +587,21 @@ await check("shopping list: add recipes at a plan, they combine into one list by
   await page.getByTestId("picked-option").getByText(`Option: ${optTitle}`).waitFor();
   await page.getByTestId("picked-option").getByRole("button").click();
   await page.goto(`${url}#/shopping`);
-  await page.getByTestId("shopping-recipes").getByText("850 kcal · 6 containers", { exact: false }).waitFor();
+  await page.getByTestId("shopping-recipes").getByText("6 meals · 850 kcal", { exact: false }).waitFor();
   assert.equal(await page.getByTestId("shopping-recipes").getByText("as on the recipe page").count(), 0);
   await page.goto(`${url}#/recipes/taco-mac-n-cheese`);
-  await page.getByTestId("add-to-list").getByText("Add to shopping list (original amounts)").click();
+  await page.getByTestId("add-to-list").getByText("Add to list").click();
   await page.goto(`${url}#/shopping`);
   const recipesCard = page.getByTestId("shopping-recipes");
   await recipesCard.getByText("Teriyaki Chicken Fried Rice").waitFor();
-  await recipesCard.getByText("850 kcal · 6 containers", { exact: false }).waitFor();
+  await recipesCard.getByText("6 meals · 850 kcal", { exact: false }).waitFor();
   await recipesCard.getByText("Taco Mac N Cheese").waitFor();
   const items = page.getByTestId("shopping-items");
   await items.getByText("Meat & seafood").waitFor();
   const rows = await items.locator(".shop-row").count();
   assert.ok(rows >= 6, `${rows} items`);
   await items.locator(".shop-row input").first().click();
-  await items.getByText(/^To buy \(1 of/).waitFor();
+  await items.getByText(/^To buy, by aisle \(1 of/).waitFor();
   // Your own extra items: added, ticked, kept after a reload, and in the package.
   const extras = page.getByTestId("shopping-extras");
   await extras.getByLabel("Extra item").fill("Protein bars, 2 boxes");
@@ -612,11 +619,11 @@ await check("shopping list: add recipes at a plan, they combine into one list by
   await page.getByTestId("shopping-extras").getByText("Sparkling water").waitFor({ state: "detached" });
   await page.screenshot({ path: join(outDir, "shopping.png"), animations: "disabled", fullPage: true });
   await page.goto(`${url}#/home`);
-  await page.getByText("2 recipes on your list").waitFor();
+  await page.getByText("2 recipes on your shopping list", { exact: false }).waitFor();
   // The package for whoever shops and cooks: list + each recipe, as text or print/PDF.
   await page.goto(`${url}#/shopping`);
   await page.getByTestId("send-to-cook").click();
-  await page.getByRole("heading", { level: 1, name: "Recipe Package" }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "Recipe packet" }).waitFor();
   const pkg = page.getByTestId("package");
   await pkg.getByTestId("package-list").getByText("Meat & seafood").waitFor();
   await pkg.getByTestId("package-list").getByText("☐ Protein bars, 2 boxes").waitFor();
@@ -626,7 +633,7 @@ await check("shopping list: add recipes at a plan, they combine into one list by
   await page.screenshot({ path: join(outDir, "package.png"), animations: "disabled", fullPage: true });
   // The app builds the PDF itself (an iPhone Home Screen app can't print).
   const pdfButton = pkg.getByTestId("package-pdf");
-  await pkg.getByRole("button", { name: "Share or save as PDF" }).waitFor();
+  await pkg.getByRole("button", { name: "Share or save PDF" }).waitFor();
   const [download] = await Promise.all([page.waitForEvent("download"), pdfButton.click()]);
   assert.equal(download.suggestedFilename(), "Recipe package.pdf");
   const pdfPath = join(outDir, "package.pdf");
@@ -676,7 +683,7 @@ await check("service worker installs and the app opens offline", async () => {
   await page.reload();
   await page.getByRole("heading", { level: 1, name: "Macrosmith" }).waitFor({ timeout: 5000 });
   await page.goto(`${url}#/shopping`);
-  await page.getByRole("heading", { level: 1, name: "Shopping List" }).waitFor({ timeout: 5000 });
+  await page.getByRole("heading", { level: 1, name: "Shopping list" }).waitFor({ timeout: 5000 });
   await page.goto(`${url}#/foods/171077`);
   await page.getByText("120 kcal").waitFor({ timeout: 5000 });
   await context.setOffline(false);
@@ -707,7 +714,7 @@ await check("computer: a new Windows-size window starts blank, takes the phone's
     await p.getByTestId("backup-preview").getByRole("button", { name: "Add to this device" }).click();
     await p.getByTestId("backup-status").getByText(/came over too/).waitFor();
     await p.goto(`${url}#/home`);
-    await p.getByRole("button", { name: /Import a recipe/ }).waitFor();
+    await p.getByTestId("home-add").waitFor();
     assert.equal(await p.getByTestId("onboarding").count(), 0, "no setup again after the backup");
     // Recipe page: ingredients and steps side by side.
     await p.goto(`${url}#/recipes/chicken-and-rice-bowl`);
@@ -730,7 +737,7 @@ await check("computer tools: library search and filters, made it, notes in the p
     await p.goto(`${url}?seed=demo`);
     await p.getByTestId("onboarding").waitFor();
     for (let i = 0; i < 4 && (await p.getByTestId("onboarding").count()); i++) await p.locator(".onboarding .primary-action").click();
-    await p.getByRole("button", { name: /Import a recipe/ }).waitFor();
+    await p.getByTestId("home-add").waitFor();
     // Library: search, filter by main protein, sort.
     await p.goto(`${url}#/recipes`);
     await p.getByLabel("Search my recipes").fill("taco");
@@ -742,8 +749,11 @@ await check("computer tools: library search and filters, made it, notes in the p
     await p.getByLabel("Sort recipes").selectOption("protein");
     // Made it + notes.
     await p.goto(`${url}#/recipes/taco-mac-n-cheese`);
+    await openMenu(p);
     await p.getByTestId("made-it").click();
+    await openMenu(p);
     await p.getByTestId("made-it").getByText("✓ Made today").waitFor();
+    await p.keyboard.press("Escape");
     await p.getByLabel("Your notes").fill("Cook liked this one");
     await p.getByTestId("cook-summary").click();
     await p.getByTestId("cook-notes").getByText("Saved.").waitFor();
@@ -767,7 +777,7 @@ await check("computer tools: library search and filters, made it, notes in the p
     const kcal = (await p.getByTestId("adjust-summary").locator("strong").textContent()).match(/\d+/)[0];
     await p.getByRole("button", { name: /Save as a new recipe/ }).click();
     await p.getByRole("heading", { level: 2, name: "Taco Mac N Cheese (my amounts)" }).waitFor();
-    await p.getByTestId("cook-summary").getByText(`${kcal} kcal`).waitFor();
+    await p.getByTestId("per-meal-tiles").locator(".tile--kcal").getByText(kcal).waitFor();
     // Notes print in the recipe package.
     await p.goto(`${url}#/recipes/taco-mac-n-cheese`);
     await p.getByTestId("add-to-list").click();
@@ -781,7 +791,7 @@ await check("computer tools: library search and filters, made it, notes in the p
       dt.items.add(new File([t], "beef-broccoli.txt", { type: "text/plain" }));
       for (const type of ["dragenter", "dragover", "drop"]) document.body.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
     }, text);
-    await p.getByRole("heading", { level: 1, name: "Check the Import" }).waitFor();
+    await p.getByRole("heading", { level: 1, name: "Check the recipe" }).waitFor();
     const aside = await p.locator("aside.review-source").boundingBox();
     assert.ok(aside && aside.x > 700, `original text beside the review ${JSON.stringify(aside)}`);
     await p.screenshot({ path: join(outDir, "computer-review.png") });
@@ -790,7 +800,7 @@ await check("computer tools: library search and filters, made it, notes in the p
     await p.getByLabel("Recipe file").setInputFiles(new URL("../fixtures/import-files/sample-cookbook.pdf", import.meta.url).pathname);
     await p.getByRole("heading", { level: 1, name: "Cookbook" }).waitFor({ timeout: 20000 });
     await p.getByTestId("import-all").click();
-    await p.getByTestId("import-all-status").getByText(/saved to My Recipes/).waitFor({ timeout: 20000 });
+    await p.getByTestId("import-all-status").getByText(/saved to Recipes/).waitFor({ timeout: 20000 });
     const status = await p.getByTestId("import-all-status").textContent();
     console.log(`  import all: ${status}`);
     // Keyboard shortcuts.
@@ -799,8 +809,8 @@ await check("computer tools: library search and filters, made it, notes in the p
     await p.getByTestId("shortcuts").waitFor();
     await p.keyboard.press("Escape");
     assert.equal(await p.getByTestId("shortcuts").count(), 0);
-    await p.keyboard.press("3");
-    await p.getByRole("heading", { level: 1, name: "My Recipes" }).waitFor();
+    await p.keyboard.press("2");
+    await p.getByRole("heading", { level: 1, name: "Recipes" }).waitFor();
   } finally {
     await desk.close();
   }

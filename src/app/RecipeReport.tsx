@@ -19,6 +19,11 @@ import {
   optimizeRecipe,
   portionRecipe,
   type AuditReport,
+  MAX_MEALS,
+  newId,
+  isScaled,
+  scaleToServings,
+  withMeals,
   type IngredientLine,
   type CalcResult,
   type MacroPreset,
@@ -38,7 +43,8 @@ import {
 import { grams, imperial, imperialAtLeast, weight } from "./format.ts";
 import { shareText, useShopping } from "./ShoppingScreen.tsx";
 import { useUserData } from "./store.tsx";
-import { BackLink, go, useEngine, type Engine } from "./ui.tsx";
+import { BackLink, Field, MacroTiles, Menu, NumberInput, StatusMessage, Stepper, go, toast, useEngine, type Engine } from "./ui.tsx";
+import { AlertIcon, CheckIcon, CompareIcon, FlameIcon, ShoppingIcon, TextSizeIcon, UndoIcon, ChevronLeftIcon, ChevronRightIcon, CrossIcon } from "./icons.tsx";
 import { CookNotes, MadeIt, MoreNutrition, RecipeTools } from "./RecipeExtras.tsx";
 
 export const STATUS_TEXT: Record<RecipeStatus, { label: string; tone: "good" | "ok" | "warn" | "bad"; detail: string }> = {
@@ -60,7 +66,7 @@ export interface Computed {
 export function analyse(recipe: Recipe, { db, yields }: Engine, settings: Settings, targets?: MacroPreset, calc = calculateRecipe(recipe, db)): Computed {
   const shopping = buildShoppingList(recipe, calc, db, yields, settings.packages);
   const portioning = portionRecipe(recipe, calc, yields);
-  const plan = { yields, packages: settings.packages, shopping, portioning };
+  const plan = { yields, packages: settings.packages, shopping, portioning, checkStepAmounts: !targets && !isScaled(recipe) };
   const report = auditRecipe(recipe, calc, db, settings.profile, targets ? { plan, targets } : { plan });
   return { recipe, calc, report, shopping, portioning };
 }
@@ -130,36 +136,6 @@ function RecipeSummaryCard({ recipe }: { recipe: Recipe }): ReactElement | null 
   );
 }
 
-function PresetPicker({ recipeId, presetId, presets }: { recipeId: string; presetId: string | null; presets: MacroPreset[] }): ReactElement {
-  const base = `#/recipes/${encodeURIComponent(recipeId)}`;
-  if (presets.length > 2) {
-    return (
-      <label className="field field--inline" data-testid="preset-picker">
-        <span className="field__label">Scale to</span>
-        <select className="input" value={presetId ?? ""} onChange={(e) => go(e.target.value ? `/recipes/${encodeURIComponent(recipeId)}/${e.target.value}` : `/recipes/${encodeURIComponent(recipeId)}`)}>
-          <option value="">Original amounts</option>
-          {presets.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.kcal} kcal)</option>)}
-        </select>
-      </label>
-    );
-  }
-  const items = [{ id: null as string | null, label: "Original" }, ...presets.map((p) => ({ id: p.id as string | null, label: `${p.kcal} kcal` }))];
-  return (
-    <nav className="seg" aria-label="Scale to a preset" data-testid="preset-picker">
-      {items.map((it) => (
-        <a
-          key={it.id ?? "original"}
-          className={`seg__item${it.id === presetId ? " seg__item--active" : ""}`}
-          href={`${base}${it.id ? `/${it.id}` : ""}`}
-          aria-current={it.id === presetId ? "page" : undefined}
-        >
-          {it.label}
-        </a>
-      ))}
-    </nav>
-  );
-}
-
 function RecipeActions({ saved }: { saved: SavedRecipe }): ReactElement {
   const { deleteRecipe, duplicateRecipe, toggleFavorite } = useUserData();
   const id = encodeURIComponent(saved.id);
@@ -207,30 +183,171 @@ export function RecipeVersionsScreen({ id }: { id: string }): ReactElement {
   );
 }
 
+// ---------- the recipe screen ----------
+
+type Snapshot = { presetId: string | null; meals: number; choice: number };
+/** Undo history per recipe, kept while the app is open (switching plans reloads the screen). */
+const undoStacks = new Map<string, Snapshot[]>();
+/** What the next load of a recipe screen should open with (meal count and option), after a plan switch or undo. */
+const pending = new Map<string, { meals: number; choice: number }>();
+const planCache = new WeakMap<OptimizedPlan, { settings: Settings; data: Computed }>();
+
+function planData(plan: OptimizedPlan, engine: Engine, settings: Settings): Computed {
+  const hit = planCache.get(plan);
+  if (hit && hit.settings === settings) return hit.data;
+  const data = analyse(plan.recipe, engine, settings, plan.preset, plan.calc);
+  planCache.set(plan, { settings, data });
+  return data;
+}
+
+/** A finding tied to what it's about: an ingredient, a step, or the recipe as a whole. */
+export interface Issue { lineId?: string; step?: number; what: string; text: string; tone: "bad" | "warn" }
+
+/** The problems (failed checks) of a report, placed next to the ingredient or step they're about. */
+export function issuesOf(report: AuditReport, recipe: Recipe): Issue[] {
+  const out: Issue[] = [];
+  for (const a of report.audits) {
+    if (a.status !== "fail") continue;
+    for (const f of a.findings.slice(0, a.problems)) {
+      const quoted = /"([^"]+)"/.exec(f)?.[1];
+      const line = quoted ? recipe.lines.find((l) => l.name === quoted) : undefined;
+      const stepNo = /\bstep (\d+)\b/i.exec(f)?.[1];
+      const text = f.replace(/^Method:\s*/, "").replace(/^Conflicting amounts:\s*/, "");
+      const what = /^Conflicting amounts/.test(f) ? `Amounts don't agree${line ? `: ${line.name}` : ""}`
+        : /^Method:/.test(f) ? `A step may be missing${line ? `: ${line.name}` : ""}`
+        : line ? cap(line.name) : stepNo ? `Step ${stepNo}` : a.name;
+      out.push({ ...(line ? { lineId: line.id } : {}), ...(stepNo ? { step: Number(stepNo) } : {}), what, text, tone: "bad" });
+    }
+  }
+  return out;
+}
+
+function IssuesPanel({ issues, recipeId }: { issues: Issue[]; recipeId: string }): ReactElement | null {
+  if (issues.length === 0) return null;
+  return (
+    <section className="section issues" data-testid="issues">
+      <h3 className="section__title">To fix before cooking ({issues.length})</h3>
+      <div className="card">
+        {issues.map((x, i) => (
+          <div key={i} className="issue">
+            <span className="issue__icon"><AlertIcon /></span>
+            <span>
+              <span className="issue__what">{x.what}</span>
+              <span className="issue__text">{x.text}</span>
+              <a className="issue__fix" href={`#/recipes/${encodeURIComponent(recipeId)}/edit`}>Fix it in the editor ›</a>
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function PlanChips({ recipeId, presetId, presets, onPick, customOpen, onCustom }: { recipeId: string; presetId: string | null; presets: MacroPreset[]; onPick: (id: string | null) => void; customOpen: boolean; onCustom: () => void }): ReactElement {
+  const items = [{ id: null as string | null, label: "Original", sub: "recipe's own amounts" }, ...presets.map((p) => ({ id: p.id as string | null, label: p.name, sub: `${p.kcal} kcal · ${p.protein.grams} g protein` }))];
+  return (
+    <div className="plan-chips" role="radiogroup" aria-label="Meal plan" data-testid="preset-picker">
+      {items.map((it) => (
+        <a
+          key={it.id ?? "original"}
+          role="radio"
+          aria-checked={it.id === presetId}
+          className={`plan-chip${it.id === presetId ? " plan-chip--on" : ""}`}
+          href={`#/recipes/${encodeURIComponent(recipeId)}${it.id ? `/${it.id}` : ""}`}
+          onClick={(e) => { e.preventDefault(); if (it.id !== presetId) onPick(it.id); }}
+        >
+          {it.label}
+          <small>{it.sub}</small>
+        </a>
+      ))}
+      <button type="button" className={`plan-chip${customOpen ? " plan-chip--on" : ""}`} aria-expanded={customOpen} onClick={onCustom} data-testid="custom-targets-toggle">
+        Custom…
+        <small>your own targets</small>
+      </button>
+    </div>
+  );
+}
+
+/** Your own targets for this recipe, saved as a new meal plan so the shopping list can use it. */
+function CustomTargets({ base, meals, onSaved }: { base: MacroPreset | null; meals: number; onSaved: (id: string) => void }): ReactElement {
+  const { settings, saveSettings } = useUserData();
+  const [kcal, setKcal] = useState<number | null>(base?.kcal ?? 600);
+  const [protein, setProtein] = useState<number | null>(base?.protein.grams ?? 45);
+  const [carbs, setCarbs] = useState<number | null>(base?.carbsMin ?? null);
+  const ok = kcal !== null && kcal >= 100 && kcal <= 3000 && protein !== null && protein >= 0 && (carbs === null || carbs >= 0) && 4 * protein + 4 * (carbs ?? 0) <= kcal * 1.05;
+  const save = async () => {
+    if (!ok) return;
+    const same = settings.presets.find((p) => p.kcal === kcal && p.protein.grams === protein && (p.carbsMin ?? null) === carbs && p.protein.mode === "minimum");
+    if (same) return onSaved(same.id);
+    const p: MacroPreset = { id: newId("p"), name: `${kcal} kcal plan`, kcal, kcalTolerancePct: 2, protein: { grams: protein, mode: "minimum" }, meals };
+    if (carbs !== null && carbs > 0) p.carbsMin = carbs;
+    await saveSettings({ ...settings, presets: [...settings.presets, p] });
+    onSaved(p.id);
+  };
+  return (
+    <div className="card card--form recipe-top__full pop-in" data-testid="custom-targets">
+      <Field label="Calories per meal"><NumberInput label="Calories per meal" value={kcal} onChange={setKcal} /></Field>
+      <Field label="Protein per meal, at least (g)"><NumberInput label="Protein per meal" value={protein} onChange={setProtein} /></Field>
+      <Field label="Carbs per meal, at least (g)" hint="Leave empty for no minimum."><NumberInput label="Carbs per meal" value={carbs} onChange={setCarbs} /></Field>
+      {!ok && <p className="warning">Check the numbers: protein and carbs can't add up to more calories than the meal has.</p>}
+      <button className="primary-action" disabled={!ok} onClick={() => void save()}>Use these targets</button>
+      <p className="footnote">Saved as a meal plan you can pick again, rename or delete under Settings → Meal plans.</p>
+    </div>
+  );
+}
+
+function ChangedSummary({ moved, recipeId, canUndo, onUndo, mealsNote }: { moved: OptimizedPlan["changes"]; recipeId: string; canUndo: boolean; onUndo: () => void; mealsNote: string | null }): ReactElement | null {
+  const top = [...moved].sort((a, b) => Math.abs(b.factor - 1) - Math.abs(a.factor - 1)).filter((c) => Math.round((c.factor - 1) * 100) !== 0).slice(0, 4);
+  if (top.length === 0 && !mealsNote && !canUndo) return null;
+  return (
+    <div className="changed recipe-top__full" data-testid="what-changed">
+      <span className="changed__title">What changed:</span>
+      {mealsNote && <span className="changed__item">{mealsNote}</span>}
+      {top.map((c) => <span key={c.lineId} className="changed__item">{cap(c.name)} {pctChange(c.factor)}</span>)}
+      {top.length === 0 && !mealsNote && <span className="changed__item">nothing yet</span>}
+      <a className="link-button link-button--inline" href={`#/recipes/${encodeURIComponent(recipeId)}/compare`}><CompareIcon /> Compare with original</a>
+      {canUndo && <button className="link-button link-button--inline undo-btn" data-testid="undo" onClick={onUndo}><UndoIcon /> Undo</button>}
+    </div>
+  );
+}
+
 export function RecipeReportScreen({ id, presetId }: { id: string; presetId: string | null }): ReactElement {
   const { recipes, settings } = useUserData();
   const saved = recipes.find((r) => r.id === id);
   const recipe = saved?.recipe;
   const { engine, error } = useEngine();
-  const [choice, setChoice] = useState(-1);
   const shop = useShopping();
   const onList = id ? shop.has(id) : undefined;
-  const preset = presetId ? settings.presets.find((p) => p.id === presetId) ?? null : null;
+  const preset0 = presetId ? settings.presets.find((p) => p.id === presetId) ?? null : null;
+  const baseMeals = preset0?.meals ?? recipe?.portions ?? 1;
+  const key = `${id}|${presetId}`;
+  const [start] = useState(() => {
+    const p = pending.get(key);
+    pending.delete(key);
+    return p ?? null;
+  });
+  const [meals, setMealsState] = useState<number>(() => start?.meals ?? (onList && onList.presetId === presetId ? onList.meals : undefined) ?? baseMeals);
+  const [choice, setChoice] = useState(start?.choice ?? -1);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [cooking, setCooking] = useState(false);
+  const [, bump] = useState(0);
+  const preset = preset0 ? withMeals(preset0, meals) : null;
   const prep = useMemo(() => (recipe && engine ? prepared(recipe, settings, engine.db) : null), [recipe, settings, engine]);
   const view = useMemo(() => {
     if (!engine || !prep) return null;
     try {
-      if (!preset) return { kind: "original" as const, data: analyse(prep.recipe, engine, settings) };
+      if (!preset) return { kind: "original" as const, data: analyse(scaleToServings(prep.recipe, meals), engine, settings) };
       return { kind: "scaled" as const, result: optimizeRecipe(prep.recipe, preset, engine.db, { bounds: settings.bounds }) };
     } catch (e) {
       return { kind: "error" as const, message: e instanceof Error ? e.message : String(e) };
     }
-  }, [engine, prep, preset, settings]);
+    // preset is rebuilt each render; its inputs are preset0 and meals.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine, prep, preset0, meals, settings]);
   // Open on the option the shopping list uses for this recipe, if one was picked before.
   const restored = useRef<string | null>(null);
   useEffect(() => {
-    if (view?.kind !== "scaled") return;
-    const key = `${id}|${presetId}`;
+    if (view?.kind !== "scaled" || start) return;
     if (restored.current === key) return;
     restored.current = key;
     const opt = onList?.presetId === presetId ? onList?.option : null;
@@ -238,45 +355,139 @@ export function RecipeReportScreen({ id, presetId }: { id: string; presetId: str
     const kind = (t: string) => t.replace(/\d+(?:\.\d+)?/g, "#");
     const exact = opt ? list.findIndex((o) => o.title === opt) : -1;
     setChoice(opt ? (exact >= 0 ? exact : list.findIndex((o) => kind(o.title) === kind(opt))) : -1);
-  }, [view, id, presetId, onList]);
+  }, [view, key, presetId, onList, start]);
 
-  if (!saved || !recipe || !prep) return <><BackLink href="#/recipes">My Recipes</BackLink><p className="lead">Recipe not found.</p></>;
-  if (presetId && !preset) return <p className="lead">Preset not found.</p>;
+  if (!saved || !recipe || !prep) return <><BackLink href="#/recipes">Recipes</BackLink><p className="lead">Recipe not found.</p></>;
+  if (presetId && !preset0) return <><BackLink href={`#/recipes/${encodeURIComponent(id)}`}>{recipe.name}</BackLink><p className="lead">That meal plan was deleted. Pick another one.</p></>;
   if (error) return <p className="warning">Couldn't load the nutrition data: {error}</p>;
+
+  const stack = undoStacks.get(id) ?? [];
+  const remember = () => {
+    undoStacks.set(id, [...stack, { presetId, meals, choice }].slice(-20));
+  };
   const listChoices = view && view.kind === "scaled" ? (view.result.ok ? view.result.alternatives : view.result.options) : [];
   const pickedTitle = choice >= 0 ? listChoices[choice]?.title ?? null : null;
+  const sameOnList = onList && onList.presetId === presetId;
+  const setMeals = (n: number) => {
+    if (n === meals) return;
+    remember();
+    setMealsState(n);
+    setChoice(-1);
+    if (sameOnList) void shop.setMeals(id, n === baseMeals ? null : n);
+  };
+  const switchPlan = (pid: string | null) => {
+    remember();
+    const nextBase = pid ? settings.presets.find((p) => p.id === pid)?.meals ?? meals : recipe.portions;
+    // Keep the meal count you chose; a fresh screen starts at the plan's own count.
+    pending.set(`${id}|${pid}`, { meals: meals !== baseMeals ? meals : nextBase, choice: -1 });
+    go(`/recipes/${encodeURIComponent(id)}${pid ? `/${pid}` : ""}`);
+  };
+  const undo = () => {
+    const prev = stack.at(-1);
+    if (!prev) return;
+    undoStacks.set(id, stack.slice(0, -1));
+    if (prev.presetId !== presetId) {
+      pending.set(`${id}|${prev.presetId}`, { meals: prev.meals, choice: prev.choice });
+      go(`/recipes/${encodeURIComponent(id)}${prev.presetId ? `/${prev.presetId}` : ""}`);
+      return;
+    }
+    setMealsState(prev.meals);
+    setChoice(prev.choice);
+    if (sameOnList) void shop.setMeals(id, prev.meals === baseMeals ? null : prev.meals);
+    bump((x) => x + 1);
+  };
+
+  // What's shown: the plan (or original) at this meal count.
+  let data: Computed | null = null;
+  let plan: OptimizedPlan | undefined;
+  let picked: TradeoffOption | undefined;
+  let choices: TradeoffOption[] = [];
+  if (view?.kind === "original") data = view.data;
+  if (view?.kind === "scaled" && engine) {
+    const result = view.result;
+    choices = result.ok ? result.alternatives : result.options;
+    picked = choice >= 0 ? choices[choice] : undefined;
+    plan = result.ok && !picked ? result.plan : picked?.plan;
+    if (plan) data = planData(plan, engine, settings);
+  }
+  const issues = data ? issuesOf(data.report, data.recipe) : [];
+  const perMeal = plan ? plan.perMeal : data ? perPortionOf(data.calc) : null;
+  const tiles = perMeal
+    ? (["kcal", "protein", "carbs", "fat"] as const).map((k) => ({ key: k, label: k === "kcal" ? "Calories" : cap(k), value: perMeal[k], unit: k === "kcal" ? "kcal" : "g", met: plan?.targets.find((t) => t.key === k)?.ok }))
+    : [];
+  const s = data ? STATUS_TEXT[data.report.status] : null;
+  const pick = (i: number) => {
+    remember();
+    setChoice(i);
+    // Keep the shopping list on the same plan as this page.
+    if (sameOnList) void shop.setOption(saved.id, i >= 0 ? choices[i]!.title : null);
+    window.scrollTo(0, 0);
+  };
+  const mealsNote = meals !== baseMeals ? `${meals} meals instead of ${baseMeals}` : null;
 
   const header = (
     <>
-      <BackLink href="#/recipes">My Recipes</BackLink>
+      <BackLink href="#/recipes">Recipes</BackLink>
       <h2 className="food-title">{saved.favorite ? "★ " : ""}{recipe.name}</h2>
       <RecipeSummaryCard recipe={saved.recipe} />
-      <RecipeActions saved={saved} />
-      <PresetPicker recipeId={saved.id} presetId={presetId} presets={settings.presets} />
-      <AddToList recipeId={saved.id} presetId={presetId} option={pickedTitle} />
-      <RecipeTools saved={saved} presetId={presetId} choice={pickedTitle} />
+      <div className="recipe-top" data-testid="recipe-top">
+        <div className="meals-row">
+          <span className="meals-row__label">
+            How many meals?
+            <span className="meals-row__sub">{preset0 ? `${preset0.name} makes ${preset0.meals}` : `The recipe makes ${recipe.portions}`}</span>
+          </span>
+          <Stepper value={meals} onChange={setMeals} min={1} max={MAX_MEALS} label="Number of meals" unit="meals" testId="meals-stepper" />
+        </div>
+        <div>
+          <PlanChips recipeId={saved.id} presetId={presetId} presets={settings.presets} onPick={switchPlan} customOpen={customOpen} onCustom={() => setCustomOpen(!customOpen)} />
+          {preset && <p className="footnote footnote--left" data-testid="preset-line">{preset.name}: {describePreset(preset)} · calories ±{preset.kcalTolerancePct}%</p>}
+        </div>
+        {customOpen && <CustomTargets base={preset0} meals={meals} onSaved={(pid) => { setCustomOpen(false); switchPlan(pid); }} />}
+        {tiles.length > 0 && <div className="recipe-top__full"><MacroTiles tiles={tiles} testId="per-meal-tiles" /><p className="footnote footnote--left footnote--tight">Per meal, {data ? `${data.portioning.portions} containers` : ""}.</p></div>}
+        <ChangedSummary moved={plan ? plan.changes.filter((c) => c.lever !== "fixed") : []} recipeId={saved.id} canUndo={stack.length > 0} onUndo={undo} mealsNote={mealsNote} />
+        <div className="action-bar recipe-top__full">
+          <AddToList recipeId={saved.id} presetId={presetId} option={pickedTitle} meals={meals === baseMeals ? null : meals} />
+          <button className="secondary-action" data-testid="cook-mode" disabled={!data} onClick={() => setCooking(true)}><FlameIcon /> Cook mode</button>
+          <Menu testId="recipe-menu">
+            <RecipeActions saved={saved} />
+            <hr />
+            <RecipeTools saved={saved} presetId={presetId} choice={pickedTitle} />
+            <a href="#/settings/preferences">Ingredient preferences (leave out, use less)</a>
+          </Menu>
+        </div>
+      </div>
+      {s && data && (
+        <StatusMessage tone={s.tone} title={s.label} testId="status-top">
+          {issues.length > 0 ? `${issues.length} ${issues.length === 1 ? "thing needs" : "things need"} fixing before you cook. Each is listed below with its fix.` : s.detail}
+        </StatusMessage>
+      )}
+      {data && <IssuesPanel issues={issues} recipeId={saved.id} />}
     </>
   );
   if (!view || !engine) return <>{header}<p className="lead">Calculating…</p></>;
   if (view.kind === "error") return <>{header}<p className="warning">Couldn't calculate this recipe: {view.message}</p></>;
 
+  const cook = (d: Computed, pm: PerMeal, notes: string[], targets?: TargetResult[]) => (
+    <CookView data={d} perMeal={pm} notes={notes} targets={targets} issues={issues} cooking={cooking} onCloseCook={() => setCooking(false)} />
+  );
+
   if (view.kind === "original") {
-    const { data } = view;
+    const d = view.data;
     return (
       <>
         {header}
-        <CookView data={data} perMeal={perPortionOf(data.calc)} notes={[]} />
-        <Fold title="Shopping list" testId="shopping-fold"><ShoppingSection shopping={data.shopping} titled={false} /></Fold>
+        {cook(d, perPortionOf(d.calc), [])}
+        <Fold title="Shopping list" testId="shopping-fold"><ShoppingSection shopping={d.shopping} titled={false} /></Fold>
         <Fold title="Nutrition & checks" testId="details-fold">
-          <p className="lead">{recipe.portions} servings · {r0(data.calc.batchGrams)} g of ingredients (raw/dry)</p>
-          <StatusCard report={data.report} />
-          <PerPortion calc={data.calc} printed={recipe.printedPerServing} title="Per serving" />
+          <p className="lead">{d.recipe.portions} servings · {r0(d.calc.batchGrams)} g of ingredients (raw/dry)</p>
+          <StatusCard report={d.report} />
+          <PerPortion calc={d.calc} printed={meals === recipe.portions ? recipe.printedPerServing : undefined} title="Per serving" />
           <PreferenceSection changes={prep.changes} />
-          <IngredientSection data={data} />
-          <ContainerSection portioning={data.portioning} calc={data.calc} />
-          <AuditSection report={data.report} />
+          <IngredientSection data={d} />
+          <ContainerSection portioning={d.portioning} calc={d.calc} />
+          <AuditSection report={d.report} />
         </Fold>
-        <Fold title="More nutrition" testId="more-fold"><MoreNutrition calc={data.calc} db={engine.db} /></Fold>
+        <Fold title="More nutrition" testId="more-fold"><MoreNutrition calc={d.calc} db={engine.db} /></Fold>
         <CookNotes saved={saved} />
         <NotesSection notes={recipe.notes} />
         <SourceSection recipe={recipe} />
@@ -285,68 +496,54 @@ export function RecipeReportScreen({ id, presetId }: { id: string; presetId: str
   }
 
   const result = view.result;
-  const choices: TradeoffOption[] = result.ok ? result.alternatives : result.options;
-  const picked = choice >= 0 ? choices[choice] : undefined;
-  const plan = result.ok && !picked ? result.plan : picked?.plan;
-  const pick = (i: number) => {
-    setChoice(i);
-    // Keep the shopping list on the same plan as this page.
-    if (onList?.presetId === presetId) void shop.setOption(saved.id, i >= 0 ? choices[i]!.title : null);
-    window.scrollTo(0, 0);
-  };
-
   return (
     <>
       {header}
-      <p className="lead" data-testid="preset-line">{preset!.name}: {describePreset(preset!)} · calories ±{preset!.kcalTolerancePct}%</p>
       {!result.ok && !picked && (
         <>
-          <div className="status status--bad" data-testid="conflict">
-            <strong>Can't meet this preset within the limits</strong>
-            {result.conflicts.map((c) => <span key={c}>{c}</span>)}
-          </div>
-          <p className="footnote footnote--tight">The app won't show a plan that misses your targets. Each option below has been fully recalculated and checked.</p>
+          <StatusMessage tone="bad" title={`${preset!.name} can't be met with this recipe`} testId="conflict">
+            {result.conflicts.join(" ")}
+          </StatusMessage>
+          <p className="footnote footnote--left footnote--tight">
+            Why: the app only moves the main protein, the carb and the added fat, within limits that keep it the same dish, and it won't show a plan that misses your targets.
+            {choices.length > 0 ? " Each option below has been fully recalculated and checked; pick one, change the meal count, or set custom targets." : " Try another meal plan or custom targets."}
+          </p>
         </>
       )}
       {picked && (
-        <div className={`status status--${picked.keepsTargets ? "ok" : "warn"}`} data-testid="picked-option">
-          <strong>Option: {picked.title}</strong>
-          <span>{picked.detail}</span>
-          {!picked.keepsTargets && <span>This changes your preset for this recipe only.</span>}
-          <button className="link-button" onClick={() => pick(-1)}>{result.ok ? "‹ Back to the main plan" : "‹ Back to all options"}</button>
-        </div>
+        <StatusMessage tone={picked.keepsTargets ? "ok" : "warn"} title={`Option: ${picked.title}`} testId="picked-option" action={<button className="link-button" onClick={() => pick(-1)}>{result.ok ? "‹ Back to the main plan" : "‹ Back to all options"}</button>}>
+          {picked.detail}{!picked.keepsTargets ? " This changes your plan for this recipe only." : ""}
+        </StatusMessage>
       )}
       {!plan && choices.length > 0 && <OptionsSection options={choices} onPick={pick} heading="Options" />}
-      {plan && (
+      {plan && data && (
         <PlanView
           plan={plan}
+          data={data}
           engine={engine}
           recipe={recipe}
+          cookView={cook(data, plan.perMeal, plan.stepNotes.filter((n) => !/^Divide into /.test(n)), plan.targets)}
           options={!picked && choices.length > 0 ? <OptionsSection options={choices} onPick={pick} heading="Other options" /> : null}
         />
       )}
       {plan && <CookNotes saved={saved} />}
-      {!result.ok && choices.length === 0 && <p className="lead">No option within the app's limits works for this recipe and preset.</p>}
+      {!result.ok && choices.length === 0 && <p className="lead">No option within the app's limits works for this recipe and plan.</p>}
     </>
   );
 }
 
-function PlanView({ plan, engine, recipe, options }: { plan: OptimizedPlan; engine: Engine; recipe: Recipe; options: ReactElement | null }): ReactElement {
-  const { settings } = useUserData();
-  const data = useMemo(() => analyse(plan.recipe, engine, settings, plan.preset, plan.calc), [plan, engine, settings]);
+function PlanView({ plan, data, engine, recipe, options, cookView }: { plan: OptimizedPlan; data: Computed; engine: Engine; recipe: Recipe; options: ReactElement | null; cookView: ReactElement }): ReactElement {
   const moved = plan.changes.filter((c) => c.lever !== "fixed");
   const big = moved.filter((c) => c.factor < BIG_CHANGE.below || c.factor > BIG_CHANGE.above);
   return (
     <>
       {big.length > 0 && (
-        <div className="status status--warn" data-testid="big-change">
-          <strong>Big change from the original</strong>
-          {big.map((c) => <span key={c.lineId}>{cap(c.name)}: {pctChange(c.factor)} per meal.</span>)}
-          <span>{options ? "The options below change the dish less." : "No option that changes the dish less was found."}</span>
-        </div>
+        <StatusMessage tone="warn" title="Big change from the original" testId="big-change">
+          {big.map((c) => `${cap(c.name)}: ${pctChange(c.factor)} per meal.`).join(" ")} {options ? "The options below change the dish less." : "No option that changes the dish less was found."}
+        </StatusMessage>
       )}
       {options}
-      <CookView data={data} perMeal={plan.perMeal} notes={plan.stepNotes.filter((n) => !/^Divide into /.test(n))} targets={plan.targets} />
+      {cookView}
       <Fold title="Shopping list" testId="shopping-fold"><ShoppingSection shopping={data.shopping} titled={false} /></Fold>
       <Fold title="Nutrition & checks" testId="details-fold">
         <StatusCard report={data.report} />
@@ -389,22 +586,22 @@ function PlanView({ plan, engine, recipe, options }: { plan: OptimizedPlan; engi
   );
 }
 
-function AddToList({ recipeId, presetId, option }: { recipeId: string; presetId: string | null; option: string | null }): ReactElement {
+function AddToList({ recipeId, presetId, option, meals }: { recipeId: string; presetId: string | null; option: string | null; meals: number | null }): ReactElement {
   const shop = useShopping();
   const { settings } = useUserData();
   const on = shop.has(recipeId);
-  const label = (id: string | null) => (id ? `${settings.presets.find((p) => p.id === id)?.kcal ?? "?"} kcal` : "original amounts");
-  if (on && on.presetId === presetId) {
+  const label = (id: string | null) => (id ? settings.presets.find((p) => p.id === id)?.name ?? "a plan" : "original amounts");
+  if (on && on.presetId === presetId && (on.meals ?? null) === meals) {
     return (
       <div className="add-list add-list--on" data-testid="add-to-list">
-        <span>✓ On your shopping list ({label(presetId)})</span>
-        <button className="link-button" onClick={() => void shop.remove(recipeId)}>Remove</button>
+        <span><CheckIcon /> On your shopping list</span>
+        <button className="link-button" onClick={() => { const prev = on; void shop.remove(recipeId).then(() => toast("Removed from the shopping list.", { label: "Undo", run: () => void shop.add(prev.recipeId, prev.presetId, prev.option ?? null, prev.meals ?? null) })); }}>Remove</button>
       </div>
     );
   }
   return (
-    <button className="secondary-action add-list" data-testid="add-to-list" onClick={() => void shop.add(recipeId, presetId, option)}>
-      {on ? `Use ${label(presetId)} on the shopping list` : `Add to shopping list (${label(presetId)})`}
+    <button className="primary-action add-list" data-testid="add-to-list" onClick={() => void shop.add(recipeId, presetId, option, meals).then(() => toast(on ? "Shopping list updated." : "Added to your shopping list.", { label: "View", run: () => go("/shopping") }))}>
+      <ShoppingIcon /> {on ? "Update the list" : "Add to list"}
     </button>
   );
 }
@@ -689,25 +886,32 @@ export function nutritionBlocks(data: Computed): Block[] {
   return out;
 }
 
-export function CookView({ data, perMeal, notes, targets, forPrint = false }: { data: Computed; perMeal: PerMeal; notes: string[]; targets?: TargetResult[]; forPrint?: boolean }): ReactElement {
+export function CookView({ data, perMeal, notes, targets, forPrint = false, issues = [], cooking = false, onCloseCook }: { data: Computed; perMeal: PerMeal; notes: string[]; targets?: TargetResult[] | undefined; forPrint?: boolean; issues?: Issue[]; cooking?: boolean; onCloseCook?: () => void }): ReactElement {
   const recipe = data.recipe;
   const gramsOf = new Map(data.calc.lines.map((l) => [l.lineId, l.grams]));
   const lineOf = new Map(recipe.lines.map((l) => [l.id, l]));
   const dry = dryOf(data);
   const amt = (id: string) => cookAmount(lineOf.get(id)!, gramsOf.get(id) ?? 0);
   const steps = cookingSteps(recipe, data.portioning.portions, gramsOf);
-  const s = STATUS_TEXT[data.report.status];
   const ok = (key: string) => targets?.find((t) => t.key === key)?.ok;
   const tick = (key: string) => (ok(key) === true ? " ✓" : ok(key) === false ? " ✗" : "");
   let lastGroup: string | undefined = "\u0000";
+  const flaggedLine = new Set(issues.flatMap((x) => (x.lineId ? [x.lineId] : [])));
+  const flaggedStep = new Set(issues.flatMap((x) => (x.step ? [x.step] : [])));
+  const flag = <span className="flag-inline"><AlertIcon />Check</span>;
+  const shown = steps.filter((st) => st.added !== "store");
+  let own = 0;
+  const ownNo = shown.map((st) => (st.added ? 0 : ++own));
   return (
     <section className="section cook" data-testid="cook">
+      {cooking && onCloseCook && <CookMode data={data} steps={shown} lineOf={lineOf} gramsOf={gramsOf} dry={dry} onClose={onCloseCook} />}
       <div className="card cook__summary" data-testid="cook-summary">
         <p className="cook__makes">Makes {data.portioning.portions} containers · {eachText(data.portioning)} (estimated)</p>
-        <p className="cook__macros">
-          <strong>{r0(perMeal.kcal)} kcal{tick("kcal")}</strong> · P {r0(perMeal.protein)} g{tick("protein")} · C {r0(perMeal.carbs)} g{tick("carbs")} · F {r0(perMeal.fat)} g <span className="cook__per">per container</span>
-        </p>
-        {!forPrint && <span className={`badge badge--${s.tone}`}>{s.label}</span>}
+{forPrint && (
+          <p className="cook__macros">
+            <strong>{r0(perMeal.kcal)} kcal{tick("kcal")}</strong> · P {r0(perMeal.protein)} g{tick("protein")} · C {r0(perMeal.carbs)} g{tick("carbs")} · F {r0(perMeal.fat)} g <span className="cook__per">per container</span>
+          </p>
+        )}
       </div>
 
       <div className="cook__cols">
@@ -721,7 +925,7 @@ export function CookView({ data, perMeal, notes, targets, forPrint = false }: { 
             <div key={l.id}>
               {head}
               <div className="row cook__ing">
-                <span className="row__label">{specName(data, l)}{l.optional ? <span className="row__sub">optional</span> : null}</span>
+                <span className="row__label">{specName(data, l)}{flaggedLine.has(l.id) && flag}{l.optional ? <span className="row__sub">optional</span> : null}</span>
                 <span className="row__value">{listAmount(l, gramsOf.get(l.id) ?? 0)}</span>
               </div>
             </div>
@@ -736,8 +940,9 @@ export function CookView({ data, perMeal, notes, targets, forPrint = false }: { 
       <h3 className="section__title">Steps</h3>
       <div className="card">
         <ol className="steps steps--card cook__steps" data-testid="cook-steps">
-          {steps.filter((st) => st.added !== "store").map((st, i) => (
+          {shown.map((st, i) => (
             <li key={i}>
+              {flaggedStep.has(ownNo[i]!) && flag}
               {st.parts.map((p, k) => (p.kind === "text" ? <span key={k}>{p.text}</span> : <strong key={k} className="amt"> ({stepAmountText(p, lineOf, gramsOf, dry)})</strong>))}
               {st.also.length > 0 && <span className="cook__also">Also: {st.also.map((id) => `${lineOf.get(id)!.name} (${amt(id)})`).join(", ")}</span>}
             </li>
@@ -754,6 +959,65 @@ export function CookView({ data, perMeal, notes, targets, forPrint = false }: { 
         </div>
       )}
     </section>
+  );
+}
+
+/** Cook mode: one step at a time, big text, the amounts it needs, and the screen kept on. */
+function CookMode({ data, steps, lineOf, gramsOf, dry, onClose }: { data: Computed; steps: ReturnType<typeof cookingSteps>; lineOf: Map<string, IngredientLine>; gramsOf: Map<string, number>; dry: Map<string, number>; onClose: () => void }): ReactElement {
+  const all = [...steps.map((st) => ({ st, text: null as string | null })), ...(!stepsDivide(data.recipe) ? [{ st: null, text: `Divide into ${data.portioning.portions} containers, ${eachText(data.portioning)}.` }] : [])];
+  const [i, setI] = useState(0);
+  const [big, setBig] = useState(() => { try { return localStorage.getItem("cook-big") === "1"; } catch { return false; } });
+  const [done, setDone] = useState<Set<number>>(new Set());
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Keep the screen on while cooking, where the browser allows it.
+    let lock: { release: () => Promise<void> } | null = null;
+    const nav = navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<{ release: () => Promise<void> }> } };
+    const get = () => void nav.wakeLock?.request("screen").then((l) => (lock = l)).catch(() => undefined);
+    get();
+    const vis = () => document.visibilityState === "visible" && get();
+    document.addEventListener("visibilitychange", vis);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    ref.current?.focus();
+    return () => { document.removeEventListener("visibilitychange", vis); void lock?.release().catch(() => undefined); document.body.style.overflow = prevOverflow; };
+  }, []);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowRight") setI((x) => Math.min(all.length - 1, x + 1));
+      if (e.key === "ArrowLeft") setI((x) => Math.max(0, x - 1));
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [all.length, onClose]);
+  const cur = all[i]!;
+  const uses = cur.st ? [...new Set([...cur.st.parts.flatMap((p) => (p.kind === "text" ? [] : [p.lineId])), ...cur.st.also])] : [];
+  const next = () => { setDone(new Set(done).add(i)); if (i < all.length - 1) setI(i + 1); else onClose(); };
+  return (
+    <div className={`cook-mode${big ? " cook-mode--big" : ""}`} role="dialog" aria-modal="true" aria-label={`Cook mode: ${data.recipe.name}`} data-testid="cook-mode-view" ref={ref} tabIndex={-1}>
+      <div className="cook-mode__head">
+        <button className="icon-btn" aria-label="Close cook mode" onClick={onClose}><CrossIcon /></button>
+        <h2 className="cook-mode__title">{data.recipe.name}</h2>
+        <button className="icon-btn" aria-label="Larger text" aria-pressed={big} onClick={() => { setBig(!big); try { localStorage.setItem("cook-big", big ? "0" : "1"); } catch { /* private mode */ } }}><TextSizeIcon /></button>
+      </div>
+      <div className="cook-mode__progress" aria-hidden="true"><span style={{ width: `${((i + 1) / all.length) * 100}%` }} /></div>
+      <div className="cook-mode__body" aria-live="polite">
+        <p className="cook-mode__count">Step {i + 1} of {all.length}{done.has(i) ? " · done" : ""}</p>
+        <p className="cook-mode__step">
+          {cur.st ? cur.st.parts.map((p, k) => (p.kind === "text" ? <span key={k}>{p.text}</span> : <strong key={k} className="amt"> ({stepAmountText(p, lineOf, gramsOf, dry)})</strong>)) : cur.text}
+        </p>
+        {uses.length > 0 && (
+          <div className="card cook-mode__uses">
+            {uses.map((id) => <div key={id} className="row"><span className="row__label">{lineOf.get(id)?.name}</span><span className="row__value">{listAmount(lineOf.get(id)!, gramsOf.get(id) ?? 0)}</span></div>)}
+          </div>
+        )}
+      </div>
+      <div className="cook-mode__foot">
+        <button className="secondary-action" disabled={i === 0} onClick={() => setI(i - 1)}><ChevronLeftIcon /> Back</button>
+        <button className="primary-action" data-testid="cook-next" onClick={next}>{i < all.length - 1 ? <>Done, next <ChevronRightIcon /></> : <>Finished <CheckIcon /></>}</button>
+      </div>
+    </div>
   );
 }
 
@@ -797,7 +1061,7 @@ function OptionsSection({ options, onPick, heading }: { options: TradeoffOption[
             <span className="option__detail">{o.detail}</span>
             <span className="option__meta">
               {r0(o.plan.perMeal.kcal)} kcal · P {r1(o.plan.perMeal.protein)} · C {r1(o.plan.perMeal.carbs)} · F {r1(o.plan.perMeal.fat)} per meal
-              {" "}<span className={`badge badge--${o.keepsTargets ? "good" : "warn"}`}>{o.keepsTargets ? "Meets your targets" : "Changes your preset"}</span>
+              {" "}<span className={`badge badge--${o.keepsTargets ? "good" : "warn"}`}>{o.keepsTargets ? "Meets your targets" : "Changes your plan"}</span>
             </span>
           </button>
         ))}

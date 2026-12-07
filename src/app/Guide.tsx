@@ -2,11 +2,11 @@ import type { ReactElement } from "react";
 
 /** How to use the app, in five plain steps. Shown at the end of setup and under Settings. */
 const STEPS: { title: string; text: string }[] = [
-  { title: "Bring in a recipe", text: "On the Import tab, paste a recipe you copied (from a website, a post or a photo with Live Text) or open a PDF. You can also type one in." },
+  { title: "Bring in a recipe", text: "Tap Add a recipe and paste a recipe you copied (from a website, a post or a photo with Live Text) or open a PDF. You can also type one in." },
   { title: "Check it", text: "The app works out every ingredient on its own and only asks about the few it can't tell. Then tap Save recipe." },
-  { title: "Scale it", text: "Open the recipe and pick your meal plan at the top. Every amount changes to hit your calories and protein, and the steps show the new amounts in bold." },
-  { title: "Add it to your list", text: "Tap Add to shopping list on each recipe you're making. The Shopping tab adds them up into one list, sorted by store section." },
-  { title: "Send it", text: "On the Shopping tab, tap Share recipe package to send the list and every recipe as one PDF to whoever shops and cooks." },
+  { title: "Scale it", text: "Open the recipe, set how many meals, and pick your meal plan. Every amount changes to hit your calories and protein, and the steps show the new amounts in bold. Cook mode walks you through it one step at a time." },
+  { title: "Add it to your list", text: "Tap Add to list on each recipe you're making, or Add recipes on the Shopping tab. It adds them up into one list, sorted by aisle." },
+  { title: "Send it", text: "On the Shopping tab, tap Recipe packet to send the list and every recipe as one PDF to whoever shops and cooks." },
 ];
 
 export function Guide(): ReactElement {

@@ -19,6 +19,7 @@ import type { PackageEntry } from "./packages.ts";
 import { asBought, type Portioning, type ShoppingList } from "./shopping.ts";
 import type { YieldDb } from "./yields.ts";
 import type { MacroPreset } from "./presets.ts";
+import { stepAmountConflicts } from "./conflicts.ts";
 
 /** Everything audit 5 needs; without it audit 5 is reported as pending. */
 export interface PlanForAudit {
@@ -26,6 +27,8 @@ export interface PlanForAudit {
   packages: PackageEntry[];
   shopping: ShoppingList;
   portioning: Portioning;
+  /** Check that step amounts agree with the ingredient list (only for a recipe at its own amounts). */
+  checkStepAmounts?: boolean;
 }
 
 export type AuditStatus = "pass" | "warn" | "fail" | "pending";
@@ -423,6 +426,7 @@ function mentions(stepText: string, word: string): boolean {
 
 function consistencyAudit(recipe: Recipe, calc: CalcResult, db: FoodDb, plan: PlanForAudit): AuditResult {
   const fails: string[] = [];
+  if (plan.checkStepAmounts) fails.push(...stepAmountConflicts(recipe));
   const warns: string[] = [];
   const eps = 1e-6;
   const boughtGrams = (line: IngredientLine, grams: number) => (line ? asBought(line, grams, db, plan.yields).grams : grams);

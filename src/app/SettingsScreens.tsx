@@ -78,7 +78,7 @@ export function SettingsMenu(): ReactElement {
         <LinkRow href="#/settings/preferences" label="Ingredient preferences" value={`${settings.profile.preferences.length}`} />
       </Section>
       <Section title="Scaling">
-        <LinkRow href="#/settings/presets" label="Macro presets" value={`${settings.presets.length}`} />
+        <LinkRow href="#/settings/presets" label="Meal plans" value={`${settings.presets.length}`} />
         <LinkRow href="#/settings/limits" label="Adjustment limits" value={`${settings.bounds.protein.min}×–${settings.bounds.protein.max}×`} />
       </Section>
       <Section title="Foods and shopping">
@@ -187,7 +187,7 @@ export function PresetsScreen(): ReactElement {
   const add = async (from?: MacroPreset) => {
     const p: MacroPreset = from
       ? { ...JSON.parse(JSON.stringify(from)) as MacroPreset, id: newId("p"), name: `${from.name} (copy)` }
-      : { id: newId("p"), name: "New preset", kcal: 700, kcalTolerancePct: 2, protein: { grams: 60, mode: "minimum" }, meals: 5 };
+      : { id: newId("p"), name: "New meal plan", kcal: 700, kcalTolerancePct: 2, protein: { grams: 60, mode: "minimum" }, meals: 5 };
     await saveSettings({ ...settings, presets: [...settings.presets, p] });
     go(`/settings/presets/${p.id}`);
   };
@@ -199,7 +199,7 @@ export function PresetsScreen(): ReactElement {
           {settings.presets.map((p) => (
             <LinkRow key={p.id} href={`#/settings/presets/${p.id}`} label={<>{p.name}{p.id === settings.defaultPresetId ? <span className="badge badge--ok badge--inline">Default</span> : null}<span className="row__sub">{describePreset(p)} · ±{p.kcalTolerancePct}%</span></>} />
           ))}
-          <button className="row-button" onClick={() => void add()}>New preset</button>
+          <button className="row-button" onClick={() => void add()}>New meal plan</button>
         </div>
       </section>
     </>
@@ -211,12 +211,12 @@ export function PresetEditorScreen({ id }: { id: string }): ReactElement {
   const original = settings.presets.find((p) => p.id === id);
   const [p, setP] = useState<MacroPreset | null>(() => (original ? JSON.parse(JSON.stringify(original)) as MacroPreset : null));
   const [saved, setSaved] = useState(false);
-  if (!p || !original) return <><BackLink href="#/settings/presets">Presets</BackLink><p className="lead">Preset not found.</p></>;
+  if (!p || !original) return <><BackLink href="#/settings/presets">Meal plans</BackLink><p className="lead">Meal plan not found.</p></>;
   const upd = (patch: Partial<MacroPreset>) => {
     setP({ ...p, ...patch });
     setSaved(false);
   };
-  const problems = [...(p.name.trim() ? [] : ["Give the preset a name."]), ...presetProblems(p)];
+  const problems = [...(p.name.trim() ? [] : ["Give the meal plan a name."]), ...presetProblems(p)];
   const dirty = JSON.stringify(p) !== JSON.stringify(original);
   const isDefault = settings.defaultPresetId === p.id;
   const optional = (key: "carbs" | "fat", label: string): ReactNode => {
@@ -248,7 +248,7 @@ export function PresetEditorScreen({ id }: { id: string }): ReactElement {
   };
   return (
     <>
-      <BackLink href="#/settings/presets">Presets</BackLink>
+      <BackLink href="#/settings/presets">Meal plans</BackLink>
       <section className="section">
         <div className="card card--form" data-testid="preset-editor">
           <Field label="Name"><input className="input" aria-label="Preset name" value={p.name} onChange={(e) => upd({ name: e.target.value })} /></Field>
@@ -301,7 +301,7 @@ export function PresetEditorScreen({ id }: { id: string }): ReactElement {
         }}>Duplicate</button>
         {settings.presets.length > 1 && (
           <button className="action action--danger" onClick={() => {
-            if (!window.confirm(`Delete the preset "${original.name}"?`)) return;
+            if (!window.confirm(`Delete the meal plan "${original.name}"?`)) return;
             const presets = settings.presets.filter((x) => x.id !== p.id);
             void saveSettings({ ...settings, presets, defaultPresetId: isDefault ? presets[0]!.id : settings.defaultPresetId }).then(() => go("/settings/presets"));
           }}>Delete</button>
@@ -559,7 +559,7 @@ export function BackupScreen(): ReactElement {
       m.added ? `${m.added} ${m.added === 1 ? "recipe" : "recipes"} added` : null,
       m.updated ? `${m.updated} updated to the newer copy` : null,
       m.unchanged ? `${m.unchanged} already here` : null,
-      m.presetsAdded ? `${m.presetsAdded} ${m.presetsAdded === 1 ? "preset" : "presets"} added` : null,
+      m.presetsAdded ? `${m.presetsAdded} ${m.presetsAdded === 1 ? "meal plan" : "meal plans"} added` : null,
       m.labelFoodsAdded ? `${m.labelFoodsAdded} label ${m.labelFoodsAdded === 1 ? "food" : "foods"} added` : null,
     ].filter(Boolean);
     setStatus(`Done: ${parts.join(", ") || "nothing new"}.${m.tookSettings ? " Your presets, preferences and shopping list came over too." : ""} Nothing was erased.`);

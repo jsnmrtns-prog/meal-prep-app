@@ -1,5 +1,6 @@
 // Hands an import from one screen to the next (Import → Review → Editor).
-// Kept in memory and in sessionStorage so a reload doesn't lose your work.
+// Kept in memory and in browser storage so a reload doesn't lose your work. The import itself
+// (the text that was read) is kept until it's saved or discarded, even if the app is closed.
 import type { ParsedRecipe, Recipe, RecipeSource } from "../engine/index.ts";
 
 export interface ImportSession {
@@ -7,20 +8,29 @@ export interface ImportSession {
   source: RecipeSource;
 }
 
+/** An import that was started but not saved yet: what Home offers to resume. */
+export function pendingImport(): { title: string; startedAt: string; lines: number } | null {
+  const s = getImport();
+  if (!s) return null;
+  return { title: s.parsed.title?.trim() || s.source.fileName || "Recipe", startedAt: s.source.importedAt, lines: s.parsed.ingredients.length };
+}
+
 const IMPORT_KEY = "meal-prep-import";
 const DRAFT_KEY = "meal-prep-draft";
 
+const store = (key: string): Storage => (key === IMPORT_KEY ? localStorage : sessionStorage);
+
 function put(key: string, value: unknown) {
   try {
-    if (value === null) sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, JSON.stringify(value));
+    if (value === null) store(key).removeItem(key);
+    else store(key).setItem(key, JSON.stringify(value));
   } catch {
     // Storage can be unavailable (private browsing); memory still works.
   }
 }
 function get<T>(key: string): T | null {
   try {
-    const v = sessionStorage.getItem(key);
+    const v = store(key).getItem(key);
     return v ? (JSON.parse(v) as T) : null;
   } catch {
     return null;

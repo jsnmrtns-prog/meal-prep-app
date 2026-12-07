@@ -33,9 +33,10 @@ import {
 import { bookIdFor, deleteBook, getBook, listBooks, saveBook, type SavedBook } from "./books.ts";
 import { textFromFile } from "./fileText.ts";
 import { isIOS } from "./platform.ts";
-import { getImport, onDrop, setDraft, setImport, takeDrop } from "./importState.ts";
+import { getImport, onDrop, pendingImport, setDraft, setImport, takeDrop } from "./importState.ts";
+import { ClipboardIcon, FileIcon, PencilIcon } from "./icons.tsx";
 import { useUserData } from "./store.tsx";
-import { BackLink, Field, NumberInput, Section, go, useEngine, useWide, type Engine } from "./ui.tsx";
+import { BackLink, Field, FlowSteps, NumberInput, Section, StatusMessage, ago, go, useEngine, useWide, type Engine } from "./ui.tsx";
 
 // ---------- Import ----------
 
@@ -68,6 +69,7 @@ export function ImportScreen(): ReactElement {
   const [copied, setCopied] = useState(false);
   const [books, setBooks] = useState<SavedBook[]>([]);
   const abort = useRef<AbortController | null>(null);
+  const [pending, setPending] = useState(() => pendingImport());
 
   useEffect(() => {
     void listBooks().then(setBooks).catch(() => setBooks([]));
@@ -144,21 +146,40 @@ export function ImportScreen(): ReactElement {
 
   return (
     <>
+      <FlowSteps steps={["Bring it in", "Check the lines", "Scale & cook"]} at={0} testId="import-flow" />
+      {pending && (
+        <StatusMessage tone="ok" title={`Finish checking "${pending.title}"?`} testId="resume-import" action={<span className="hero__links"><a className="link-button" href="#/import/review">Resume checking it</a><button className="link-button link-button--quiet" onClick={() => { setImport(null); setPending(null); }}>Discard it</button></span>}>
+          Started {ago(pending.startedAt)}. The text it read is kept until you save or discard it.
+        </StatusMessage>
+      )}
       <p className="lead">Bring in a recipe. You'll check every line before anything is saved.</p>
       <div className="import-options" data-testid="import-paste">
         <button className="import-option" onClick={() => void pasteClipboard()} disabled={progress !== null}>
-          <span className="import-option__title">Paste a recipe</span>
-          <span className="import-option__hint">Copied from a website, notes, a social post or Live Text</span>
+          <span className="import-option__icon"><ClipboardIcon /></span>
+          <span className="import-option__text">
+            <span className="import-option__title">Paste a recipe</span>
+            <span className="import-option__hint">Copied from a website, notes, a social post or Live Text</span>
+          </span>
         </button>
         <label className={`import-option${progress ? " import-option--busy" : ""}`}>
-          <span className="import-option__title">Open a file</span>
-          <span className="import-option__hint">A recipe or a whole cookbook (PDF), Word or text file{isIOS() ? "" : ". Or drag it onto this window."}</span>
+          <span className="import-option__icon"><FileIcon /></span>
+          <span className="import-option__text">
+            <span className="import-option__title">Open a file</span>
+            <span className="import-option__hint">A recipe or a whole cookbook (PDF), Word or text file{isIOS() ? "" : ". Or drag it onto this window."}</span>
+          </span>
           <input type="file" accept=".pdf,.docx,.txt,.text,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-label="Recipe file" disabled={progress !== null} onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) void openFile(f);
             e.target.value = "";
           }} />
         </label>
+        <a className="import-option" href="#/recipes/new">
+          <span className="import-option__icon"><PencilIcon /></span>
+          <span className="import-option__text">
+            <span className="import-option__title">Type it in</span>
+            <span className="import-option__hint">Enter the ingredients and steps yourself</span>
+          </span>
+        </a>
       </div>
 
       {progress && (
@@ -245,7 +266,7 @@ export function BookScreen({ id }: { id: string }): ReactElement {
     return (
       <>
         <BackLink href="#/import">Import</BackLink>
-        <p className="lead">This cookbook isn't saved on this device. Open the PDF again from the Import tab.</p>
+        <p className="lead">This cookbook isn't saved on this device. Open the PDF again from Add a recipe.</p>
       </>
     );
   }
@@ -312,7 +333,7 @@ export function BookScreen({ id }: { id: string }): ReactElement {
             </>
           ) : (
             <>
-              <strong>{bulk.saved} {bulk.saved === 1 ? "recipe" : "recipes"} saved to My Recipes.</strong>
+              <strong>{bulk.saved} {bulk.saved === 1 ? "recipe" : "recipes"} saved to Recipes.</strong>
               {bulk.needs.length > 0 && <span>{bulk.needs.length} need a few answers; they're marked “needs you” below. Tap one to finish it.</span>}
             </>
           )}
@@ -329,7 +350,7 @@ export function BookScreen({ id }: { id: string }): ReactElement {
               <span className="row__sub">
                 {r.pages.length > 1 ? `Pages ${r.pages[0]}–${r.pages.at(-1)}` : `Page ${r.pages[0]}`}
                 {r.printed ? ` · book says ${r.printed.kcal} kcal${r.printed.per === "recipe" ? " in total" : " per serving"}` : ""}
-                {imported.has(`${book.fileName}|${r.title.toLowerCase()}`) ? " · ✓ in My Recipes" : needsYou.has(r.title) ? " · needs you" : ""}
+                {imported.has(`${book.fileName}|${r.title.toLowerCase()}`) ? " · ✓ in Recipes" : needsYou.has(r.title) ? " · needs you" : ""}
               </span>
             </span>
             <span className="chevron" aria-hidden="true">›</span>
@@ -474,8 +495,8 @@ export function ImportReviewScreen(): ReactElement {
   if (!session) {
     return (
       <>
-        <BackLink href="#/import">Import</BackLink>
-        <p className="lead">Nothing to review. Start from the Import tab.</p>
+        <BackLink href="#/import">Add a recipe</BackLink>
+        <p className="lead">Nothing to check. Start by adding a recipe.</p>
       </>
     );
   }
@@ -541,7 +562,8 @@ function Review({ parsed, source, engine }: { parsed: ParsedRecipe; source: Reci
   return (
     <div className={wide ? "review-layout" : undefined}>
     <div className="review-layout__main">
-      <BackLink href="#/import">Import</BackLink>
+      <BackLink href="#/import">Add a recipe</BackLink>
+      <FlowSteps steps={["Bring it in", "Check the lines", "Scale & cook"]} at={1} testId="import-flow" />
       <p className="lead">{needIdx.length === 0 ? "Everything was read. Glance over it and save." : `${needIdx.length} ${needIdx.length === 1 ? "line needs" : "lines need"} you. The rest look right.`}</p>
       {parsed.flags.length > 0 && <FlagList flags={parsed.flags} testId="recipe-flags" />}
       {duplicate && (
@@ -633,7 +655,8 @@ function Review({ parsed, source, engine }: { parsed: ParsedRecipe; source: Reci
       {blockers.length > 0 && <div className="warning-box" data-testid="review-blockers">{blockers.map((b) => <p key={b}>{b}</p>)}</div>}
       {saveError && <p className="warning">Couldn't save: {saveError}</p>}
       <button className="primary-action" disabled={blockers.length > 0 || saving} onClick={() => void finish()}>{saving ? "Saving…" : "Save recipe"}</button>
-      <p className="footnote">Saves it to My Recipes and opens it. You can edit it any time.</p>
+      <p className="footnote">Saves it to Recipes and opens it, ready to scale. You can edit it any time. If you leave now, this check is kept: Home and Add a recipe offer to resume it.</p>
+      <button className="link-button link-button--quiet" data-testid="discard-import" onClick={() => { if (window.confirm("Discard this import? Nothing has been saved from it.")) { setImport(null); go("/import"); } }}>Discard this import</button>
     </div>
     {wide && (
       <aside className="review-source" data-testid="original-text">

@@ -1,7 +1,10 @@
 // The combined shopping list: the recipes you've added (each at the plan you
 // picked), merged into one list by store section, ticked off as you shop.
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { DownloadIcon, FileIcon, PlusIcon, PrintIcon, ShareIcon } from "./icons.tsx";
 import {
+  scaleToServings,
+  withMeals,
   buildShoppingList,
   calculateRecipe,
   combineRecipes,
@@ -13,18 +16,21 @@ import {
   type ShoppingSelection,
 } from "../engine/index.ts";
 import { imperial, weight } from "./format.ts";
-import { CookView, analyse, buyText, cookBlocks, cookText, nutritionBlocks, perPortionOf, prepared } from "./RecipeReport.tsx";
+import { CookView, STATUS_TEXT, analyse, buyText, cookBlocks, cookText, issuesOf, nutritionBlocks, perPortionOf, prepared } from "./RecipeReport.tsx";
 import { packagePdf, sharePdf, type Block } from "./packagePdf.ts";
 import { isIOS } from "./platform.ts";
 import { useUserData } from "./store.tsx";
-import { BackLink, useEngine, type Engine } from "./ui.tsx";
+import { BackLink, EmptyState, StatusMessage, go, toast, useEngine, type Engine } from "./ui.tsx";
 
 const EMPTY: ShoppingSelection = { entries: [], checked: [] };
 
 export function useShopping(): {
   selection: ShoppingSelection;
   has: (recipeId: string) => ShoppingSelection["entries"][number] | undefined;
-  add: (recipeId: string, presetId: string | null, option?: string | null) => Promise<void>;
+  add: (recipeId: string, presetId: string | null, option?: string | null, meals?: number | null) => Promise<void>;
+  /** Several recipes at once, each on a plan (the multi-select "Add recipes" picker). */
+  addMany: (entries: { recipeId: string; presetId: string | null; meals?: number | null }[]) => Promise<void>;
+  setMeals: (recipeId: string, meals: number | null) => Promise<void>;
   setOption: (recipeId: string, option: string | null) => Promise<void>;
   remove: (recipeId: string) => Promise<void>;
   toggle: (key: string) => Promise<void>;
@@ -40,7 +46,16 @@ export function useShopping(): {
     selection,
     has: (id) => selection.entries.find((e) => e.recipeId === id),
     // One entry per recipe: adding it again with another plan replaces the plan.
-    add: (id, presetId, option = null) => save({ ...selection, entries: [...selection.entries.filter((e) => e.recipeId !== id), { recipeId: id, presetId, option }] }),
+    add: (id, presetId, option = null, meals = null) => save({ ...selection, entries: [...selection.entries.filter((e) => e.recipeId !== id), { recipeId: id, presetId, option, ...(meals ? { meals } : {}) }] }),
+    addMany: (list) => {
+      const ids = new Set(list.map((x) => x.recipeId));
+      return save({ ...selection, entries: [...selection.entries.filter((e) => !ids.has(e.recipeId)), ...list.map((x) => ({ recipeId: x.recipeId, presetId: x.presetId, option: null, ...(x.meals ? { meals: x.meals } : {}) }))] });
+    },
+    setMeals: (id, meals) => {
+      const e = selection.entries.find((x) => x.recipeId === id);
+      if (!e || (e.meals ?? null) === meals) return Promise.resolve();
+      return save({ ...selection, entries: selection.entries.map((x) => { if (x.recipeId !== id) return x; const { meals: _drop, ...rest } = x; return meals ? { ...rest, meals } : rest; }) });
+    },
     setOption: (id, option) => {
       const e = selection.entries.find((x) => x.recipeId === id);
       if (!e || (e.option ?? null) === option) return Promise.resolve();
@@ -85,8 +100,12 @@ export function plannedRecipes(selection: ShoppingSelection, recipes: { id: stri
     const saved = recipes.find((r) => r.id === e.recipeId);
     if (!saved) return [];
     const base = prepared(saved.recipe, settings, engine.db).recipe;
-    const preset = e.presetId ? settings.presets.find((p) => p.id === e.presetId) : undefined;
-    if (!preset) return [{ recipeId: saved.id, name: saved.recipe.name, planLabel: "Original amounts", containers: base.portions, recipe: base, note: null, stepNotes: [] }];
+    const preset0 = e.presetId ? settings.presets.find((p) => p.id === e.presetId) : undefined;
+    const preset = preset0 ? withMeals(preset0, e.meals) : undefined;
+    if (!preset) {
+      const r = e.meals ? scaleToServings(base, e.meals) : base;
+      return [{ recipeId: saved.id, name: saved.recipe.name, planLabel: e.meals && e.meals !== base.portions ? "Original, scaled" : "Original amounts", containers: r.portions, recipe: r, note: null, stepNotes: [] }];
+    }
     try {
       const r = optimizeRecipe(base, preset, engine.db, { bounds: settings.bounds });
       // The option picked on the recipe page, so the list matches what the recipe page shows.
@@ -192,6 +211,7 @@ export function ShoppingScreen(): ReactElement {
   const { engine } = useEngine();
   const shop = useShopping();
   const { selection } = shop;
+  const [picking, setPicking] = useState(false);
   const built = useMemo(() => {
     if (!engine || selection.entries.length === 0) return null;
     const planned = plannedRecipes(selection, recipes, settings, engine);
@@ -200,15 +220,21 @@ export function ShoppingScreen(): ReactElement {
     const list = buildShoppingList(merged, calculateRecipe(merged, engine.db), engine.db, engine.yields, settings.packages);
     return { planned, items: list.items };
   }, [engine, selection, recipes, settings]);
+  const picker = picking && <AddRecipesDialog onClose={() => setPicking(false)} />;
 
   if (selection.entries.length === 0) {
     return (
       <>
-        <div className="empty-state" data-testid="shopping-empty">
-          <p className="lead">No recipes on your shopping list yet.</p>
-          <p className="lead">Open a recipe, pick a plan (like 750 kcal), and tap <strong>Add to shopping list</strong>. Add as many recipes as you're prepping, and their ingredients are combined here.</p>
-          <a className="primary-action" href="#/recipes">Go to My Recipes</a>
-        </div>
+        {picker}
+        <EmptyState
+          title="Nothing to shop for yet"
+          testId="shopping-empty"
+          action={recipes.length > 0
+            ? <button className="primary-action" data-testid="add-recipes" onClick={() => setPicking(true)}><PlusIcon /> Add recipes to the list</button>
+            : <a className="primary-action" href="#/import"><PlusIcon /> Add your first recipe</a>}
+        >
+          Pick the recipes you're prepping this week and the app combines everything into one list, grouped by aisle.
+        </EmptyState>
         <ExtrasSection shop={shop} />
         {(selection.extras ?? []).length > 0 && (
           <div className="actions actions--center">
@@ -222,38 +248,58 @@ export function ShoppingScreen(): ReactElement {
   const toBuy = built.items.filter((i) => i.buy.kind !== "pantry");
   const pantry = built.items.filter((i) => i.buy.kind === "pantry");
   const done = toBuy.filter((i) => selection.checked.includes(i.key)).length;
+  const meals = built.planned.reduce((n, p) => n + p.containers, 0);
+  const removeEntry = (id: string) => {
+    const prev = selection.entries.find((e) => e.recipeId === id);
+    void shop.remove(id).then(() => prev && toast("Removed from the list.", { label: "Undo", run: () => void shop.add(prev.recipeId, prev.presetId, prev.option ?? null, prev.meals ?? null) }));
+  };
   let last = "";
   return (
+    <>
+    {picker}
+    <div className="shop-head">
+      <p className="ready" data-testid="meals-ready"><span className="ready__n">{meals}</span><span className="ready__text">meals ready to prep<span className="meals-row__sub">from {built.planned.length} {built.planned.length === 1 ? "recipe" : "recipes"} · {done} of {toBuy.length} items ticked</span></span></p>
+    </div>
+    <div className="shop-actions" data-testid="shop-actions">
+      <a className="shop-actions__main" href="#/shopping/package" data-testid="send-to-cook"><FileIcon /> Recipe packet</a>
+      <button onClick={() => void shareText("Shopping list", listText(built.planned, built.items, selection)).then((r) => r === "copied" && alertCopied())}><ShareIcon /> Share list</button>
+      {!isIOS() && <button onClick={() => window.print()}><PrintIcon /> Print</button>}
+    </div>
     <div className="shop-layout">
       <section className="section shop-layout__side" data-testid="shopping-recipes">
         <h2 className="section__title">Prepping ({built.planned.length})</h2>
         <div className="card">
           {built.planned.map((p) => (
             <div key={p.recipeId} className="row">
-              <a className="row__label" href={`#/recipes/${encodeURIComponent(p.recipeId)}`}>
+              <a className="row__label" href={`#/recipes/${encodeURIComponent(p.recipeId)}${selection.entries.find((e) => e.recipeId === p.recipeId)?.presetId ? `/${selection.entries.find((e) => e.recipeId === p.recipeId)!.presetId}` : ""}`}>
                 {p.name}
-                <span className="row__sub">{p.planLabel} · {p.containers} containers{p.note ? ` · ${p.note}` : ""}</span>
+                <span className="row__sub">{p.containers} meals · {p.planLabel}{p.note ? ` · ${p.note}` : ""}</span>
               </a>
-              <button className="small-button" aria-label={`Remove ${p.name}`} onClick={() => void shop.remove(p.recipeId)}>Remove</button>
+              <button className="small-button" aria-label={`Remove ${p.name}`} onClick={() => removeEntry(p.recipeId)}>Remove</button>
             </div>
           ))}
+          <button className="row-button" data-testid="add-recipes" onClick={() => setPicking(true)}>+ Add recipes</button>
         </div>
       </section>
 
       <section className="section shop-layout__main" data-testid="shopping-items">
-        <h2 className="section__title">To buy ({done} of {toBuy.length} ticked)</h2>
+        <h2 className="section__title">To buy, by aisle ({done} of {toBuy.length} ticked)</h2>
         <div className="card">
           {toBuy.map((item) => {
             const head = item.category !== last ? <div className="list-head">{item.category}</div> : null;
             last = item.category;
             const on = selection.checked.includes(item.key);
+            const typical = (item.buy.kind === "package" || item.buy.kind === "each") && !item.buy.verified;
             return (
               <div key={item.key}>
                 {head}
                 <label className={`shop-row${on ? " shop-row--done" : ""}`}>
-                  <input type="checkbox" checked={on} onChange={() => void shop.toggle(item.key)} aria-label={item.name} />
-                  <span className="shop-row__name">{item.name}<span className="shop-row__sub">uses {weight(item.usableGrams)}{item.buy.kind === "package" && item.buy.leftoverGrams > 0.5 ? ` · ${imperial(item.buy.leftoverGrams)} left over` : ""}</span></span>
-                  <span className="shop-row__buy">{buyText(item)}</span>
+                  <input type="checkbox" checked={on} onChange={() => void shop.toggle(item.key)} aria-label={`${item.name}, ${buyText(item)}`} />
+                  <span className="shop-row__name">
+                    {item.name}
+                    <span className="shop-row__buy-line"><strong className="shop-row__buy">{buyText(item)}</strong>{typical && <span className="tag" title="A typical U.S. size, not checked against your store">typical size</span>}</span>
+                    <span className="shop-row__used">recipes use {weight(item.usableGrams)}{item.buy.kind === "package" && item.buy.leftoverGrams > 0.5 ? ` · ${imperial(item.buy.leftoverGrams)} left over` : ""}</span>
+                  </span>
                 </label>
               </div>
             );
@@ -262,48 +308,106 @@ export function ShoppingScreen(): ReactElement {
       </section>
 
       <div className="shop-layout__side">
-      <ExtrasSection shop={shop} />
-
       {pantry.length > 0 && (
-        <details className="more more--section fold" data-testid="shopping-pantry">
-          <summary>Check you have these ({pantry.length})</summary>
+        <section className="section" data-testid="shopping-pantry">
+          <h2 className="section__title">Check you have these ({pantry.length})</h2>
           <div className="card">
-            {pantry.map((item) => (
-              <div key={item.key} className="row"><span className="row__label">{item.name}</span><span className="row__value">{buyText(item)}</span></div>
-            ))}
+            {pantry.map((item) => {
+              const on = selection.checked.includes(item.key);
+              return (
+                <label key={item.key} className={`shop-row${on ? " shop-row--done" : ""}`}>
+                  <input type="checkbox" checked={on} onChange={() => void shop.toggle(item.key)} aria-label={`Have ${item.name}`} />
+                  <span className="shop-row__name">{item.name}<span className="shop-row__used">{buyText(item)}</span></span>
+                </label>
+              );
+            })}
           </div>
-        </details>
+        </section>
       )}
 
-      <a className="primary-action" href="#/shopping/package" data-testid="send-to-cook">Share recipe package</a>
-      <p className="footnote footnote--tight">This shopping list plus every recipe with its amounts, in one PDF to print or send.</p>
+      <ExtrasSection shop={shop} />
 
       <div className="actions actions--center">
-        <button className="action" onClick={() => void shareText("Shopping list", listText(built.planned, built.items, selection)).then((r) => r === "copied" && alertCopied())}>Share list</button>
-        {!isIOS() && <button className="action" onClick={() => window.print()}>Print list</button>}
         {selection.checked.length > 0 && <button className="action" onClick={() => void shop.clearTicks()}>Untick all</button>}
         <button className="action action--danger" onClick={() => { if (window.confirm("Clear the shopping list? Your recipes stay saved.")) void shop.clearAll(); }}>Clear list</button>
       </div>
-      <p className="footnote">Package sizes are typical U.S. sizes. Change them under Settings → Packages if your store's differ.</p>
+      <p className="footnote">Sizes marked “typical size” are common U.S. packages. Change them under Settings → Packages if your store's differ.</p>
+      </div>
+    </div>
+    </>
+  );
+}
+
+/** Pick several recipes at once, each with the plan to make it on. */
+function AddRecipesDialog({ onClose }: { onClose: () => void }): ReactElement {
+  const { recipes, settings } = useUserData();
+  const shop = useShopping();
+  const def = settings.presets.find((p) => p.id === settings.defaultPresetId)?.id ?? settings.presets[0]?.id ?? "";
+  const [picked, setPicked] = useState<Map<string, string>>(() => new Map(shop.selection.entries.map((e) => [e.recipeId, e.presetId ?? ""])));
+  const sorted = [...recipes].sort((a, b) => a.recipe.name.localeCompare(b.recipe.name));
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>("input")?.focus();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [onClose]);
+  const toggle = (id: string, on: boolean) => {
+    const m = new Map(picked);
+    if (on) m.set(id, m.get(id) ?? def);
+    else m.delete(id);
+    setPicked(m);
+  };
+  const save = () => {
+    const keep = new Map(shop.selection.entries.map((e) => [e.recipeId, e]));
+    const list = [...picked].map(([recipeId, presetId]) => {
+      const was = keep.get(recipeId);
+      const same = was && (was.presetId ?? "") === presetId;
+      return { recipeId, presetId: presetId || null, meals: same ? was.meals ?? null : null };
+    });
+    const removed = shop.selection.entries.filter((e) => !picked.has(e.recipeId)).map((e) => e.recipeId);
+    void (async () => {
+      for (const id of removed) await shop.remove(id);
+      await shop.addMany(list);
+      onClose();
+    })();
+  };
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <div className="dialog card" role="dialog" aria-modal="true" aria-labelledby="pick-title" data-testid="add-recipes-dialog" ref={ref} onClick={(e) => e.stopPropagation()}>
+        <h2 className="food-title" id="pick-title">What are you prepping?</h2>
+        <p className="footnote footnote--left" style={{ margin: "0 8px 8px" }}>Tick each recipe and pick its meal plan. Their ingredients are combined into one list.</p>
+        {sorted.length === 0 && <p className="lead">No recipes yet.</p>}
+        {sorted.map((r) => {
+          const on = picked.has(r.id);
+          return (
+            <label key={r.id} className="pick-row">
+              <input type="checkbox" checked={on} onChange={(e) => toggle(r.id, e.target.checked)} />
+              <span className="pick-row__name">{r.recipe.name}</span>
+              <select className="input" aria-label={`Meal plan for ${r.recipe.name}`} value={picked.get(r.id) ?? def} disabled={!on} onClick={(e) => e.preventDefault()} onChange={(e) => setPicked(new Map(picked).set(r.id, e.target.value))}>
+                <option value="">Original amounts</option>
+                {settings.presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+          );
+        })}
+        <button className="primary-action" data-testid="add-recipes-save" disabled={picked.size === 0 && shop.selection.entries.length === 0} onClick={save}>{picked.size === 0 ? (shop.selection.entries.length ? "Take them all off the list" : "Tick a recipe above") : `Put ${picked.size} ${picked.size === 1 ? "recipe" : "recipes"} on the list`}</button>
+        <button className="link-button" style={{ margin: "0 8px 6px" }} onClick={onClose}>Cancel</button>
       </div>
     </div>
   );
 }
 
 function alertCopied(): void {
-  const el = document.createElement("div");
-  el.className = "toast";
-  el.textContent = "Copied. Paste it into Notes or Messages.";
-  document.body.appendChild(el);
-  setTimeout(() => el.remove(), 2500);
+  toast("Copied. Paste it into Notes or Messages.", undefined, 2500);
 }
 
 type Built = { planned: Planned[]; items: ShoppingItem[]; extras?: { id: string; text: string }[]; cooked: { p: Planned; data: ReturnType<typeof analyse>; perMeal: ReturnType<typeof perPortionOf> }[] };
 
 /** The package as PDF blocks: what's being prepped, the shopping list, then one recipe per page. */
-export function packageBlocks(built: Built): Block[] {
+export function packageBlocks(built: Built, opts: { nutrition?: boolean } = {}): Block[] {
   const out: Block[] = [{ t: "title", text: "Meal prep" }, { t: "heading", text: "Prepping" }];
-  for (const p of built.planned) out.push({ t: "row", left: p.name, right: `${p.containers} containers`, sub: [p.planLabel !== "Original amounts" ? `${p.planLabel} each` : null, p.note].filter(Boolean).join(" · ") || undefined });
+  for (const p of built.planned) out.push({ t: "row", left: p.name, right: `${p.containers} containers`, sub: [/kcal/.test(p.planLabel) ? `${p.planLabel} each` : p.planLabel !== "Original amounts" ? p.planLabel : null, p.note].filter(Boolean).join(" · ") || undefined });
   out.push({ t: "heading", text: "Shopping list" });
   let last = "";
   for (const item of built.items.filter((i) => i.buy.kind !== "pantry")) {
@@ -327,7 +431,7 @@ export function packageBlocks(built: Built): Block[] {
     if (p.cookNotes) out.push({ t: "heading", text: "Notes" }, ...p.cookNotes.split(/\n+/).filter((l) => l.trim()).map((l): Block => ({ t: "note", text: l.trim() })));
   }
   // Last: where the numbers come from, so anyone can check them.
-  for (const { data } of built.cooked) out.push({ t: "page" }, ...nutritionBlocks(data));
+  if (opts.nutrition !== false) for (const { data } of built.cooked) out.push({ t: "page" }, ...nutritionBlocks(data));
   return out;
 }
 
@@ -354,15 +458,16 @@ export function PackageScreen(): ReactElement {
   }, [engine, selection, recipes, settings]);
 
   const [pdf, setPdf] = useState<File | "failed" | null>(null);
+  const [nutrition, setNutrition] = useState(() => { try { return localStorage.getItem("packet-nutrition") !== "0"; } catch { return true; } });
   useEffect(() => {
     if (!built) return;
     let live = true;
     setPdf(null);
-    packagePdf("Recipe package", packageBlocks(built))
+    packagePdf("Recipe package", packageBlocks(built, { nutrition }))
       .then((bytes) => live && setPdf(new File([bytes as BlobPart], "Recipe package.pdf", { type: "application/pdf" })))
       .catch(() => live && setPdf("failed"));
     return () => { live = false; };
-  }, [built]);
+  }, [built, nutrition]);
 
   if (selection.entries.length === 0) return <><BackLink href="#/shopping">Shopping List</BackLink><p className="lead">Add recipes to your shopping list first.</p></>;
   if (!built) return <p className="lead">Putting it together…</p>;
@@ -375,26 +480,35 @@ export function PackageScreen(): ReactElement {
     ].join("\n");
   const toBuy = built.items.filter((i) => i.buy.kind !== "pantry");
   const pantry = built.items.filter((i) => i.buy.kind === "pantry");
+  const needs = built.cooked.filter(({ data }) => data.report.status === "needs_review");
   let last = "";
   return (
     <div className="package" data-testid="package">
       <div className="no-print">
-        <BackLink href="#/shopping">Shopping List</BackLink>
+        <BackLink href="#/shopping">Shopping list</BackLink>
         <p className="lead">Everything needed to shop and cook: the shopping list, then each recipe with your amounts in the steps, each on its own page.</p>
-        <button className="primary-action" data-testid="package-pdf" disabled={!(pdf instanceof File)} onClick={() => { if (pdf instanceof File) void sharePdf(pdf).then((r) => { if (r !== "cancelled") void markMade(built.planned.map((p) => p.recipeId)); }); }}>
-          {pdf === null ? "Getting the PDF ready…" : pdf === "failed" ? "Couldn't make the PDF" : "Share or save as PDF"}
-        </button>
-        <p className="footnote footnote--tight">Opens the share sheet: send the PDF in Messages, Mail or WhatsApp, Save to Files, or Print it from there.</p>
-        <button className="link-button" data-testid="package-share" onClick={() => void shareText("Meal prep", text()).then((r) => { if (r === "copied") alertCopied(); void markMade(built.planned.map((p) => p.recipeId)); })}>Or send it as a text message instead</button>
-        {!isIOS() && <button className="link-button" data-testid="package-print" onClick={() => { window.print(); void markMade(built.planned.map((p) => p.recipeId)); }}>Print it</button>}
-        <p className="footnote footnote--left">Sharing, saving or printing the package marks its recipes as made today.</p>
+        {needs.length === 0
+          ? <StatusMessage tone="good" title={built.cooked.length === 1 ? "The recipe passes the checks" : built.cooked.length === 2 ? "Both recipes pass the checks" : `All ${built.cooked.length} recipes pass the checks`} testId="packet-status">Each recipe's status is shown with it below.</StatusMessage>
+          : <StatusMessage tone="bad" title={`${needs.length} ${needs.length === 1 ? "recipe needs" : "recipes need"} fixing first`} testId="packet-status">The packet can still be shared, but {needs.length === 1 ? "that recipe isn't" : "those recipes aren't"} verified. Each problem is shown next to the recipe below, with a link to fix it.</StatusMessage>}
+        <label className="check check--row card" data-testid="packet-nutrition">
+          <input type="checkbox" checked={nutrition} onChange={(e) => { setNutrition(e.target.checked); try { localStorage.setItem("packet-nutrition", e.target.checked ? "1" : "0"); } catch { /* private mode */ } }} />
+          <span>Include the nutrition pages<span className="row__sub">Where every number comes from, one page per recipe, at the end.</span></span>
+        </label>
+        <div className="shop-actions" style={{ marginTop: 12 }}>
+          <button className="shop-actions__main" data-testid="package-pdf" disabled={!(pdf instanceof File)} onClick={() => { if (pdf instanceof File) void sharePdf(pdf).then((r) => { if (r !== "cancelled") void markMade(built.planned.map((p) => p.recipeId)); }); }}>
+            <DownloadIcon /> {pdf === null ? "Getting the PDF ready…" : pdf === "failed" ? "Couldn't make the PDF" : "Share or save PDF"}
+          </button>
+          <button data-testid="package-share" onClick={() => void shareText("Meal prep", text()).then((r) => { if (r === "copied") alertCopied(); void markMade(built.planned.map((p) => p.recipeId)); })}><ShareIcon /> Send as text</button>
+          {!isIOS() && <button data-testid="package-print" onClick={() => { window.print(); void markMade(built.planned.map((p) => p.recipeId)); }}><PrintIcon /> Print</button>}
+        </div>
+        <p className="footnote footnote--left">The PDF opens the share sheet: send it in Messages, Mail or WhatsApp, save it to Files, or print it. Sharing, saving or printing marks these recipes as made today.</p>
       </div>
 
       <section className="section package__part">
         <h2 className="package__title">Prepping</h2>
         <div className="card">
           {built.planned.map((p) => (
-            <div key={p.recipeId} className="row"><span className="row__label">{p.name}<span className="row__sub">{p.containers} containers{p.planLabel !== "Original amounts" ? ` · ${p.planLabel} each` : ""}{p.note ? ` · ${p.note}` : ""}</span></span></div>
+            <div key={p.recipeId} className="row"><span className="row__label">{p.name}<span className="row__sub">{p.containers} containers{/kcal/.test(p.planLabel) ? ` · ${p.planLabel} each` : p.planLabel !== "Original amounts" ? ` · ${p.planLabel}` : ""}{p.note ? ` · ${p.note}` : ""}</span></span></div>
           ))}
         </div>
       </section>
@@ -422,12 +536,27 @@ export function PackageScreen(): ReactElement {
       {built.cooked.map(({ p, data, perMeal }) => (
         <section key={p.recipeId} className="section package__part package__recipe" data-testid="package-recipe">
           <h2 className="package__title">{p.name}</h2>
-          <CookView data={data} perMeal={perMeal} notes={p.stepNotes} forPrint />
+          <div className="no-print"><PacketStatus recipeId={p.recipeId} data={data} /></div>
+          <CookView data={data} perMeal={perMeal} notes={p.stepNotes} forPrint issues={issuesOf(data.report, data.recipe)} />
           {p.cookNotes && (
             <div className="card package__notes" data-testid="package-notes"><div className="empty"><p className="empty__note">Notes</p>{p.cookNotes.split(/\n+/).map((l, i) => <p key={i}>{l}</p>)}</div></div>
           )}
         </section>
       ))}
     </div>
+  );
+}
+
+function PacketStatus({ recipeId, data }: { recipeId: string; data: ReturnType<typeof analyse> }): ReactElement {
+  const st = STATUS_TEXT[data.report.status];
+  const issues = issuesOf(data.report, data.recipe);
+  return (
+    <StatusMessage tone={st.tone} title={st.label} testId="packet-recipe-status">
+      {issues.length === 0 ? st.detail : (
+        <span className="packet-issues">
+          {issues.map((x, i) => <span key={i} className="packet-issue"><strong>{x.what}:</strong> {x.text} <a href={`#/recipes/${encodeURIComponent(recipeId)}/edit`}>Fix it ›</a></span>)}
+        </span>
+      )}
+    </StatusMessage>
   );
 }

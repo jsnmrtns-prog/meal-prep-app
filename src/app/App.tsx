@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { Guide, GuideScreen } from "./Guide.tsx";
+import { pendingImport, setImport } from "./importState.ts";
 import { ENGINE_VERSION, MAJOR_ALLERGENS, describePreset, firstPreset, type Allergen } from "../engine/index.ts";
-import { HomeIcon, ImportIcon, RecipesIcon, SettingsIcon, ShoppingIcon } from "./icons.tsx";
+import { ClipboardIcon, HomeIcon, PlusIcon, RecipesIcon, SettingsIcon, ShoppingIcon } from "./icons.tsx";
 import { FoodDetailScreen, FoodSearchScreen } from "./FoodLookup.tsx";
 import { loadFoodDb } from "./foodData.ts";
 import { BookScreen, ImportReviewScreen, ImportScreen } from "./ImportScreens.tsx";
@@ -26,7 +27,7 @@ import {
 import { UserDataProvider, useUserData } from "./store.tsx";
 import { dropForImport } from "./importState.ts";
 import { isTyping } from "./Library.tsx";
-import { Empty, Field, LinkRow, NumberInput, Row, Section, go } from "./ui.tsx";
+import { EmptyState, Field, FlowSteps, LinkRow, NumberInput, Row, Section, ago, go } from "./ui.tsx";
 import {
   canInstall,
   installApp,
@@ -44,9 +45,9 @@ type TabId = "home" | "import" | "recipes" | "shopping" | "settings";
 
 const TABS: ReadonlyArray<{ id: TabId; label: string; title: string; Icon: () => ReactElement }> = [
   { id: "home", label: "Home", title: "Macrosmith", Icon: HomeIcon },
-  { id: "import", label: "Import", title: "Import Recipe", Icon: ImportIcon },
-  { id: "recipes", label: "My Recipes", title: "My Recipes", Icon: RecipesIcon },
-  { id: "shopping", label: "Shopping", title: "Shopping List", Icon: ShoppingIcon },
+  { id: "recipes", label: "Recipes", title: "Recipes", Icon: RecipesIcon },
+  { id: "import", label: "Add", title: "Add a recipe", Icon: PlusIcon },
+  { id: "shopping", label: "Shopping", title: "Shopping list", Icon: ShoppingIcon },
   { id: "settings", label: "Settings", title: "Settings", Icon: SettingsIcon },
 ];
 
@@ -72,12 +73,12 @@ interface Route {
 const SETTINGS_PAGES: Record<string, string> = {
   allergies: "Allergies",
   preferences: "Preferences",
-  presets: "Macro Presets",
-  limits: "Adjustment Limits",
-  packages: "Package Sizes",
-  labels: "Label Foods",
+  presets: "Meal plans",
+  limits: "Adjustment limits",
+  packages: "Package sizes",
+  labels: "Label foods",
   backup: "Backup",
-  guide: "How to Use",
+  guide: "How to use",
 };
 
 export function routeFromHash(hash: string): Route {
@@ -105,19 +106,19 @@ export function routeFromHash(hash: string): Route {
 function titleFor(route: Route): string {
   const s = route.screen;
   switch (s.kind) {
-    case "foods": return "Food Lookup";
-    case "food": return "Food Details";
+    case "foods": return "Food lookup";
+    case "food": return "Food details";
     case "recipe": return "Recipe";
-    case "recipe-edit": return s.id ? "Edit Recipe" : "New Recipe";
+    case "recipe-edit": return s.id ? "Edit recipe" : "New recipe";
     case "recipe-versions": return "Versions";
-    case "recipe-compare": return "Compare Plans";
-    case "recipe-adjust": return "Adjust Amounts";
-    case "import-review": return "Check the Import";
+    case "recipe-compare": return "Compare plans";
+    case "recipe-adjust": return "Adjust amounts";
+    case "import-review": return "Check the recipe";
     case "book": return "Cookbook";
-    case "package": return "Recipe Package";
+    case "package": return "Recipe packet";
     case "settings":
-      if (s.page === "presets" && s.id) return "Edit Preset";
-      if (s.page === "labels" && s.id) return s.id === "new" ? "New Label Food" : "Edit Label Food";
+      if (s.page === "presets" && s.id) return "Edit meal plan";
+      if (s.page === "labels" && s.id) return s.id === "new" ? "New label food" : "Edit label food";
       return SETTINGS_PAGES[s.page] ?? "Settings";
     case "tab": return TABS.find((t) => t.id === route.tab)!.title;
   }
@@ -140,6 +141,7 @@ function Shell(): ReactElement {
     const onHash = () => {
       setRoute(routeFromHash(window.location.hash));
       window.scrollTo(0, 0);
+      document.querySelectorAll(".toast").forEach((t) => t.remove());
     };
     window.addEventListener("hashchange", onHash);
     registerServiceWorker(() => setUpdateReady(true));
@@ -148,6 +150,7 @@ function Shell(): ReactElement {
 
   const s = route.screen;
   const key = window.location.hash;
+  const listCount = useUserData().settings.shopping?.entries.length ?? 0;
   return (
     <div className="app">
       {updateReady && (
@@ -180,20 +183,24 @@ function Shell(): ReactElement {
         {s.kind === "tab" && tab === "settings" && <SettingsScreen />}
       </main>
       <nav className="tab-bar" aria-label="Main">
-        <a className="tab-bar__brand" href="#/home">Macrosmith</a>
+        <a className="tab-bar__brand" href="#/home" aria-label="Macrosmith">Macrosmith</a>
         {TABS.map(({ id, label, Icon }) => (
           <a
             key={id}
             href={`#/${id}`}
-            className={`tab ${id === tab ? "tab--active" : ""}`}
+            className={`tab tab--${id}${id === tab ? " tab--active" : ""}${id === "import" ? " tab--add" : ""}`}
             aria-current={id === tab ? "page" : undefined}
+            aria-label={id === "import" ? "Add a recipe" : id === "shopping" && listCount > 0 ? `Shopping, ${listCount} ${listCount === 1 ? "recipe" : "recipes"} on the list` : undefined}
           >
-            <Icon />
-            <span>{label}</span>
+            <span className="tab__icon"><Icon /></span>
+            <span className="tab__label">{id === "import" ? <><span className="wide-only">Add a recipe</span><span className="narrow-only">Add</span></> : label}</span>
+            {id === "shopping" && listCount > 0 && <span className="tab__count" aria-hidden="true">{listCount}</span>}
           </a>
         ))}
-        <InstallButton />
-        {!isIOS() && <button className="tab-bar__keys" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))}>Keyboard shortcuts <kbd>?</kbd></button>}
+        <div className="tab-bar__foot">
+          <InstallButton />
+          {!isIOS() && <button className="tab-bar__keys" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))}>Keyboard shortcuts <kbd>?</kbd></button>}
+        </div>
       </nav>
     </div>
   );
@@ -214,10 +221,10 @@ function SettingsPage({ page, id }: { page: string; id: string | null }): ReactE
 }
 
 const SHORTCUTS: { keys: string; what: string }[] = [
-  { keys: "1 – 5", what: "Home, Import, My Recipes, Shopping, Settings" },
+  { keys: "1 – 5", what: "Home, Recipes, Add a recipe, Shopping, Settings" },
   { keys: "I", what: "Import a recipe" },
   { keys: "N", what: "Type in a new recipe" },
-  { keys: "/", what: "Search My Recipes" },
+  { keys: "/", what: "Search recipes" },
   { keys: "P", what: "Print this page" },
   { keys: "Esc", what: "Close this box" },
   { keys: "?", what: "Show these shortcuts" },
@@ -347,33 +354,94 @@ function InstallHint(): ReactElement | null {
 
 function HomeScreen(): ReactElement {
   const { settings, recipes } = useUserData();
-  if (!settings.onboarded) return <Onboarding />;
-  const recent = [...recipes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 3);
+  const [setup, setSetup] = useState(false);
+  const [pending, setPending] = useState(() => pendingImport());
+  if (!settings.onboarded || setup) return <Onboarding onDone={() => setSetup(false)} />;
+  const recent = [...recipes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 4);
+  const entries = settings.shopping?.entries ?? [];
+  const onList = entries.length;
+  const meals = entries.reduce((n, e) => {
+    const r = recipes.find((x) => x.id === e.recipeId);
+    if (!r) return n;
+    return n + (e.meals ?? (e.presetId ? settings.presets.find((p) => p.id === e.presetId)?.meals : undefined) ?? r.recipe.portions);
+  }, 0);
+  const needsPlan = settings.presets.length === 0;
+  const steps = [
+    { done: recipes.length > 0, title: "Add a recipe", text: "Paste it, open a PDF or type it in. You check each line.", href: "#/import", go: "Add one" },
+    { done: onList > 0, title: "Pick how many meals and a plan", text: "The app scales it to your calories and protein and checks every number.", href: recipes[0] ? `#/recipes/${encodeURIComponent(recent[0]!.id)}` : "#/recipes", go: recipes.length ? "Open a recipe" : "" },
+    { done: onList > 0, title: "Add it to the shopping list", text: "Recipes are combined into one list, by aisle.", href: "#/shopping", go: onList ? "See the list" : "" },
+    { done: false, title: "Cook, or send the packet", text: "Cook mode walks you through each step with the amounts.", href: "#/shopping/package", go: onList ? "Make the packet" : "" },
+  ];
   return (
     <div className="home">
-      <button className="primary-action" onClick={() => go("/import")}>
-        <ImportIcon />
-        Import a recipe
-      </button>
-      <button className="secondary-action" onClick={() => go("/recipes/new")}>Type in a recipe</button>
-      <Section title="Recent recipes">
-        {recent.length === 0 ? <Empty>Recipes you save will show up here.</Empty> : recent.map((r) => <LinkRow key={r.id} href={`#/recipes/${encodeURIComponent(r.id)}`} label={r.recipe.name} />)}
-      </Section>
-      <Section title="Macro presets">
-        {settings.presets.map((p) => (
-          <LinkRow key={p.id} href={`#/settings/presets/${p.id}`} label={<>{p.name}<span className="row__sub">{describePreset(p)} · ±{p.kcalTolerancePct}%</span></>} />
-        ))}
-      </Section>
-      <Section title="Shopping list">
-        {(settings.shopping?.entries.length ?? 0) === 0
-          ? <Empty>Add recipes from their page to build one list for the week.</Empty>
-          : <LinkRow href="#/shopping" label={<>{settings.shopping!.entries.length} {settings.shopping!.entries.length === 1 ? "recipe" : "recipes"} on your list<span className="row__sub">Tap to see what to buy</span></>} />}
-      </Section>
+      <div className="hero pop-in" data-testid="home-hero">
+        <p className="hero__title">{recipes.length === 0 ? "Let's prep your first batch" : onList ? "Ready when you are" : "What are we prepping?"}</p>
+        <p className="hero__text">{recipes.length === 0 ? "Start with a recipe you already make. The app scales it to your macros, checks it, and writes the shopping list." : `${recipes.length} ${recipes.length === 1 ? "recipe" : "recipes"} saved${onList ? ` · ${meals} meals on your list` : ""}.`}</p>
+        <a className="primary-action" href="#/import" data-testid="home-add"><PlusIcon /> Add a recipe</a>
+        {needsPlan && <div className="hero__links"><button className="link-button" onClick={() => setSetup(true)}>Set up your meal plan (1 minute)</button></div>}
+      </div>
+
+      <div className="home__main">
+        {(pending || onList > 0) && (
+          <section className="section" data-testid="pick-up">
+            <h2 className="section__title">Pick up where you left off</h2>
+            <div className="card">
+              {pending && (
+                <a className="next-card" href="#/import/review" data-testid="resume-import">
+                  <span className="next-card__icon next-card__icon--orange"><ClipboardIcon /></span>
+                  <span className="next-card__body"><span className="next-card__title">Finish checking “{pending.title}”</span><span className="next-card__sub">Started {ago(pending.startedAt)} · {pending.lines} ingredients read</span></span>
+                  <span className="chevron" aria-hidden="true">›</span>
+                </a>
+              )}
+              {onList > 0 && (
+                <a className="next-card" href="#/shopping" data-testid="home-list">
+                  <span className="next-card__icon"><ShoppingIcon /></span>
+                  <span className="next-card__body"><span className="next-card__title">{meals} meals ready to prep</span><span className="next-card__sub">{onList} {onList === 1 ? "recipe" : "recipes"} on your shopping list · {settings.shopping?.checked.length ?? 0} {(settings.shopping?.checked.length ?? 0) === 1 ? "item" : "items"} ticked</span></span>
+                  <span className="chevron" aria-hidden="true">›</span>
+                </a>
+              )}
+            </div>
+            {pending && <button className="link-button link-button--quiet" onClick={() => { setImport(null); setPending(null); }}>Discard the unfinished import</button>}
+          </section>
+        )}
+        <section className="section" data-testid="recent">
+          <h2 className="section__title">Recent recipes</h2>
+          {recent.length === 0
+            ? <EmptyState title="No recipes yet" action={<a className="primary-action" href="#/import"><PlusIcon /> Add a recipe</a>}>Recipes you save show up here, ready to scale.</EmptyState>
+            : <div className="card">{recent.map((r) => <LinkRow key={r.id} href={`#/recipes/${encodeURIComponent(r.id)}`} label={<>{r.favorite ? "★ " : ""}{r.recipe.name}<span className="row__sub">{r.recipe.portions} servings · changed {ago(r.updatedAt)}</span></>} />)}</div>}
+        </section>
+      </div>
+
+      <div className="home__side">
+        <section className="section" data-testid="how-it-works">
+          <h2 className="section__title">How it works</h2>
+          <div className="card how">
+            {steps.map((s, i) => (
+              <div key={s.title} className={`how__step${s.done ? " how__step--done" : ""}`}>
+                <span className="how__num" aria-hidden="true">{s.done ? "✓" : i + 1}</span>
+                <span>
+                  <span className="how__title">{s.title}{s.done && <span className="visually-hidden"> (done)</span>}</span>
+                  <span className="how__text">{s.text}</span>
+                  {s.go && <a className="how__go" href={s.href}>{s.go} ›</a>}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="section">
+          <h2 className="section__title">Meal plans</h2>
+          <div className="card">
+            {settings.presets.length === 0
+              ? <div className="empty"><p>No meal plan yet. <button className="link-button link-button--inline" onClick={() => setSetup(true)}>Set one up</button></p></div>
+              : settings.presets.map((p) => <LinkRow key={p.id} href={`#/settings/presets/${p.id}`} label={<>{p.name}<span className="row__sub">{describePreset(p)} · ±{p.kcalTolerancePct}%</span></>} />)}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }
 
-function Onboarding(): ReactElement {
+function Onboarding({ onDone }: { onDone?: () => void }): ReactElement {
   const { settings, saveSettings } = useUserData();
   const [step, setStep] = useState(0);
   const [allergies, setAllergies] = useState<Allergen[]>(settings.profile.allergies);
@@ -384,6 +452,12 @@ function Onboarding(): ReactElement {
   const [carbs, setCarbs] = useState<number | null>(50);
   const [meals, setMeals] = useState<number | null>(6);
   const planOk = !needsPlan || (kcal !== null && kcal >= 100 && protein !== null && protein >= 0 && meals !== null && Number.isInteger(meals) && meals >= 1 && (carbs === null || carbs >= 0) && 4 * protein + 4 * (carbs ?? 0) <= kcal * 1.05);
+  /** Skip setup: straight to the app. A meal plan can be set up later from Home or Settings. */
+  const skip = async () => {
+    await saveSettings({ ...settings, profile: { ...settings.profile, allergies }, onboarded: true });
+    void requestPersistentStorage();
+    onDone?.();
+  };
   const finish = async () => {
     const plan = needsPlan ? firstPreset({ kcal: kcal!, protein: protein!, carbsMin: carbs, meals: meals! }) : null;
     await saveSettings({
@@ -393,17 +467,20 @@ function Onboarding(): ReactElement {
       onboarded: true,
     });
     void requestPersistentStorage();
+    onDone?.();
   };
   return (
     <div className="onboarding" data-testid="onboarding">
-      <p className="onboarding__step">Step {step + 1} of 4</p>
+      <FlowSteps steps={["Welcome", "Allergies", "Meal plan", "How it works"]} at={step} />
+      {step > 0 && <button className="link-button link-button--quiet onboarding__back" onClick={() => setStep(step - 1)}>‹ Back</button>}
       {step === 0 && (
         <>
           <h2 className="food-title">Welcome to Macrosmith</h2>
           <p className="lead">This app scales your meal-prep recipes to your calories and protein, checks every number against USDA data, and makes your shopping list.</p>
           <p className="lead">Everything you enter stays on this device. Nothing is sent anywhere, and there's no account.</p>
-          <button className="primary-action" onClick={() => setStep(1)}>Next</button>
-          <button className="secondary-action" data-testid="onboarding-backup" onClick={() => go("/settings/backup")}>I have a backup from my phone or another device</button>
+          <button className="primary-action" onClick={() => setStep(1)}>Set up (1 minute)</button>
+          <button className="secondary-action" data-testid="onboarding-skip" onClick={() => void skip()}>Skip for now</button>
+          <button className="link-button" data-testid="onboarding-backup" onClick={() => go("/settings/backup")}>I have a backup from my phone or another device</button>
         </>
       )}
       {step === 1 && (
@@ -438,7 +515,7 @@ function Onboarding(): ReactElement {
       {step === 2 && !needsPlan && (
         <>
           <h2 className="food-title">Your starting setup</h2>
-          <Section title="Macro presets">
+          <Section title="Meal plans">
             {settings.presets.map((p) => <Row key={p.id} label={p.name} value={`${describePreset(p)}`} small />)}
           </Section>
           <Section title="Ingredient preferences">

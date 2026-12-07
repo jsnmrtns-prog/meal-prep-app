@@ -192,7 +192,7 @@ export function RecipeEditorScreen({ id }: { id: string | null }): ReactElement 
   if (id && !existing) return <p className="lead">Recipe not found.</p>;
   return (
     <>
-      <BackLink href={existing ? `#/recipes/${encodeURIComponent(existing.id)}` : "#/recipes"}>{existing ? "Cancel" : "My Recipes"}</BackLink>
+      <BackLink href={existing ? `#/recipes/${encodeURIComponent(existing.id)}` : "#/recipes"}>{existing ? "Cancel" : "Recipes"}</BackLink>
       {fromImport && <p className="lead" data-testid="from-import">Imported and checked. Look over the result below, then tap Save recipe.{recipes.some((r) => r.id === draft.id) ? " Saving replaces your earlier copy (it stays in the recipe's history)." : ""}</p>}
       <section className="section">
         <h2 className="section__title">Recipe</h2>
