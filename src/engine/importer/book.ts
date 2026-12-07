@@ -8,7 +8,7 @@
  *   - a recipe whose steps carry on to the next page.
  * Pages that aren't recipes (introductions, contents, shopping guides) are left out.
  */
-import { parseRecipeText, findPrintedNutrition, type PrintedMacros } from "./parse.ts";
+import { PAGE_COUNTER, PRINT_DATE, PRINT_URL, parseRecipeText, findPrintedNutrition, type PrintedMacros } from "./parse.ts";
 
 export interface BookRecipe {
   /** The recipe's name, or "Recipe on page N" when the book doesn't print one. */
@@ -107,9 +107,45 @@ function runningLines(pageTexts: string[]): Set<string> {
   return new Set([...counts].filter(([l, n]) => n >= min && l.length > 3 && !/^\d+$/.test(l)).map(([l]) => l));
 }
 
+/**
+ * A browser's print header and footer on a web page printed to PDF: the date and time, the page's
+ * own title beside it ("Taco Mac - THE MEAL PREP MANUAL"), the address and "1/2" at the foot.
+ * Left in, page 2's header looks like a new recipe's name and the steps on it are lost.
+ */
+function printChrome(text: string): { text: string; web: boolean } {
+  const lines = text.split("\n");
+  const idx = lines.map((l, i) => [l.trim(), i] as const).filter(([l]) => l);
+  const firstAt = idx[0];
+  if (!firstAt || !PRINT_DATE.test(firstAt[0])) return { text, web: /^\s*https?:\/\/\S+(?:\s+\d{1,3}\s*\/\s*\d{1,3})?\s*$/m.test(text) };
+  const drop = new Set<number>([firstAt[1]]);
+  // The foot: the address and the page counter, in either order.
+  for (const [l, i] of idx.slice(-3)) if (PRINT_URL.test(l) || PAGE_COUNTER.test(l)) drop.add(i);
+  return { text: lines.filter((_, i) => !drop.has(i)).join("\n"), web: true };
+}
+
+/** The page title a browser prints in the header of every page ("Taco Mac - THE MEAL PREP MANUAL"). */
+function printHeaderTitles(pages: string[]): Set<string> {
+  if (pages.length < 2) return new Set();
+  const header = /^.{2,100}\s[-–—|·]\s.{2,80}$/;
+  const sets = pages.map((t) => new Set(t.split("\n").map((l) => l.trim()).filter((l) => header.test(l))));
+  const out = new Set([...sets[0]!].filter((l) => sets.every((x) => x.has(l))));
+  // A later page's header that starts with the recipe's own name ("Taco Mac - SITE" under "Taco Mac").
+  const firstLines = pages[0]!.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 6);
+  for (const t of pages.slice(1)) {
+    for (const l of t.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 3)) {
+      const left = l.split(/\s[-–—|·]\s/)[0]!;
+      if (header.test(l) && firstLines.some((f) => f.toLowerCase() === left.toLowerCase())) out.add(l);
+    }
+  }
+  return out;
+}
+
 export function findRecipes(pageTexts: string[]): BookRecipe[] {
-  const running = runningLines(pageTexts);
-  const cleaned = pageTexts.map((t) => t.split("\n").filter((l) => !running.has(l.trim())).join("\n"));
+  const chrome = pageTexts.map(printChrome);
+  const web = chrome.map((c) => c.web);
+  const running = runningLines(chrome.map((c) => c.text));
+  if (web.some(Boolean)) for (const l of printHeaderTitles(chrome.map((c) => c.text))) running.add(l);
+  const cleaned = chrome.map((c) => c.text.split("\n").filter((l) => !running.has(l.trim())).join("\n"));
   const pages = cleaned.map((t, i) => inspect(i + 1, t));
   const out: BookRecipe[] = [];
   for (let i = 0; i < pages.length; i++) {
@@ -126,12 +162,12 @@ export function findRecipes(pageTexts: string[]): BookRecipe[] {
       used.push(next);
       i++;
       text = used.map((u) => u.text).join("\n\n");
-    } else if (next && p.steps === 0 && next.title === null && !next.hasIngredientHeading && next.ingredients > 0 && (PAGE_OF.test(p.text) || /^\s*https?:\/\/\S+\s*$/m.test(p.text))) {
+    } else if (next && p.steps === 0 && next.title === null && !next.hasIngredientHeading && next.ingredients > 0 && (web[i] || PAGE_OF.test(p.text) || /^\s*https?:\/\/\S+\s*$/m.test(p.text))) {
       // A web page printed to PDF where the ingredient list runs over to the next page, then the steps.
       used.push(next);
       i++;
       text = `${trimFooter(used.slice(0, -1).map((u) => u.text).join("\n\n")).join("\n").replace(/\s+$/, "")}\n${trimFooter(next.text).join("\n").replace(/^\s*[:.]\s*\n/, "")}`;
-    } else if (next && p.steps > 0 && next.title === null && !next.hasIngredientHeading && !isIntroPage(next) && (PAGE_OF.test(p.text) || /^\s*https?:\/\/\S+\s*$/m.test(p.text))) {
+    } else if (next && p.steps > 0 && next.title === null && !next.hasIngredientHeading && (web[i] || (!isIntroPage(next) && (PAGE_OF.test(p.text) || /^\s*https?:\/\/\S+\s*$/m.test(p.text))))) {
       // A web page printed to PDF: the ingredient and step columns both carry on to the next page.
       used.push(next);
       i++;

@@ -355,13 +355,29 @@ function significantWords(name: string): string[] {
 }
 
 /** Short or other names recipes use for the same food in their steps. */
-const WORD_ALIASES: Record<string, string[]> = {
+export const WORD_ALIASES: Record<string, string[]> = {
   mayonnaise: ["mayo"], mayo: ["mayonnaise"], yoghurt: ["yogurt"], yogurt: ["yoghurt"],
   coriander: ["cilantro"], cilantro: ["coriander"], chilli: ["chili"], chili: ["chilli"],
   scallions: ["green onion", "spring onion"], scallion: ["green onion", "spring onion"],
   courgette: ["zucchini"], zucchini: ["courgette"], aubergine: ["eggplant"], eggplant: ["aubergine"],
   mince: ["ground"], ground: ["mince", "minced"], parmigiano: ["parmesan"], parmesan: ["parm", "parmigiano"],
   potatoes: ["fries", "chips", "wedges"], potato: ["fries", "chips", "wedges"],
+  // Steps often call the pasta shape just "the pasta" or "the noodles".
+  macaroni: ["pasta", "noodles"],
+  elbows: ["pasta", "noodles"],
+  penne: ["pasta", "noodles"],
+  rotini: ["pasta", "noodles"],
+  fusilli: ["pasta", "noodles"],
+  spaghetti: ["pasta", "noodles"],
+  linguine: ["pasta", "noodles"],
+  fettuccine: ["pasta", "noodles"],
+  orzo: ["pasta", "noodles"],
+  ziti: ["pasta", "noodles"],
+  rigatoni: ["pasta", "noodles"],
+  farfalle: ["pasta", "noodles"],
+  shells: ["pasta", "noodles"],
+  cavatappi: ["pasta", "noodles"],
+  bowtie: ["pasta", "noodles"],
 };
 
 /**
@@ -376,7 +392,8 @@ export function stepMentionsLine(stepText: string, name: string, group?: string 
   const lower = ` ${stepText.toLowerCase().replace(/[^a-z0-9%]+/g, " ")} `;
   // Black pepper is "pepper" or "black pepper", never "the peppers" or "bell/poblano pepper" (the vegetables).
   if (BLACK_PEPPER.test(name.trim())) {
-    return /(?<!\b(?:bell|sweet|red|green|yellow|orange|poblano|jalape[nñ]o|chili|chile|chilli|hot|banana|cayenne|serrano|habanero|anaheim)\s+)\bpepper\b(?!s|\s+flakes|corns)/i.test(stepText);
+    // …and only where it seasons: "black pepper", "salt and pepper", "pepper to taste", "season with … pepper".
+    return /\b(?:black|white|cracked|ground)\s+pepper\b(?!s)|\bsalt\s*(?:and|&|,|\+)\s*(?:black\s+)?pepper\b(?!s)|\bpepper\s*(?:to taste|as needed|,?\s*to season)|\b(?:season|sprinkle|dash|pinch|grind|crack)\w*\b[^.]*\bpepper\b(?!s|\s+flakes)/i.test(stepText);
   }
   // A bell pepper isn't the "cracked pepper" or "salt and pepper" of the seasoning.
   if (/\b(?:bell|sweet)\s+peppers?\b|\b(?:red|green|yellow|orange)\s+(?:bell\s+)?peppers?\b/i.test(name)) {

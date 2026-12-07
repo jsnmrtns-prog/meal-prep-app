@@ -600,6 +600,12 @@ export function parseIngredientLine(rawLine: string, group: string | null = null
     name = `${prep.trim()} ${name}`;
     prep = null;
   }
+  // "2 poblano peppers green peppers work fine": a recipe card's grey note after the name, not part of it.
+  const aside = name.match(/^(.+?)\s+((?:(?:or|any|other|green|red|white|yellow|regular|frozen|fresh|dried|canned|store[- ]bought)\s+)?(?:\w+\s+){0,2}(?:works?|work(?:s)? (?:fine|too|well|great)|is fine|are fine|also works?|will work|can be (?:used|substituted))\b.*)$/i);
+  if (aside && aside[1]!.split(/\s+/).length >= 1 && /\b(?:works?|fine|substituted|used)\b/i.test(aside[2]!)) {
+    name = aside[1]!.trim();
+    prep = prep ? `${prep}; ${aside[2]!.trim()}` : aside[2]!.trim();
+  }
   // "ground turkey, 93/7": the lean-to-fat ratio is part of the food.
   const ratio = prep?.match(/^(\d{2})\s*\/\s*(\d{1,2})\b[,\s]*/);
   if (ratio && Number(ratio[1]) + Number(ratio[2]) === 100 && /\b(?:ground|mince|minced|beef|turkey|chicken|pork)\b/i.test(name)) {
@@ -999,9 +1005,9 @@ function suggestAmount(p: ParsedIngredient): ParsedIngredient {
  * They're taken out (with any bare "1/2" page counter) so a step that runs onto the next page
  * stays one step.
  */
-const PRINT_URL = /^(?:https?:\/\/|www\.)\S+(?:\s+\d{1,3}\s*\/\s*\d{1,3})?\s*$/i;
-const PRINT_DATE = /^\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?(?:\s+\S.*)?$/i;
-const PAGE_COUNTER = /^(?:page\s+)?\d{1,3}\s*(?:\/|of)\s*\d{1,3}$/i;
+export const PRINT_URL = /^(?:https?:\/\/|www\.)\S+(?:\s+\d{1,3}\s*\/\s*\d{1,3})?\s*$/i;
+export const PRINT_DATE = /^\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?(?:\s+\S.*)?$/i;
+export const PAGE_COUNTER = /^(?:page\s+)?\d{1,3}\s*(?:\/|of)\s*\d{1,3}$/i;
 export function withoutPrintChrome(lines: string[]): string[] {
   const chrome = lines.some((l) => PRINT_URL.test(l.trim()) || PRINT_DATE.test(l.trim()));
   if (!chrome) return lines;

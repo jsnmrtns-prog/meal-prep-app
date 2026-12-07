@@ -477,6 +477,8 @@ const TYPICAL: [RegExp | null, RegExp, number, string][] = [
   [/^(?:lemon|lime|orange)$/, /\borange juice\b|\boranges?, juice\b/, 86, "the juice of an orange|⅓ cup (86 g)"],
   [/^(?:wedge|serving|portion)$/, /laughing cow|cheese wedge/, 21, "a Laughing Cow wedge|¾ oz (21 g)"],
   [/^wedge$/, /\blemon|\blime/, 8, "a lemon or lime wedge's juice|½ tbsp (8 g)"],
+  // A poblano (USDA weighs only chopped ones).
+  [null, /\bpoblano\b/, 125, "a poblano pepper|4.4 oz (125 g)"],
   // Bunches.
   [/^bunch$/, /asparagus/, 450, "a bunch of asparagus|1 lb (450 g)"],
   [/^bunch$/, /broccolini/, 225, "a bunch of broccolini|8 oz (225 g)"],
@@ -581,7 +583,7 @@ export function linkSteps(lines: { name: string; group: string | null }[], steps
     if (GARNISH.test(l.name)) pick = last(FINISH_STEP) ?? steps.length;
     else if (siblings.length) pick = Math.min(...siblings);
     else if (OIL.test(l.name)) pick = first(HEAT_STEP);
-    else if (SEASONING.test(l.name)) pick = first(SEASON_STEP) ?? first(HEAT_STEP);
+    else if (SEASONING.test(l.name)) pick = (/^(?:(?:sea |kosher )?salt|(?:black )?pepper)\b/i.test(l.name) ? null : first(/\b(?:spices|seasonings|spice mix|spice blend)\b/i)) ?? first(SEASON_STEP) ?? first(HEAT_STEP);
     pick ??= first(/\b(?:add|combine|mix|stir|toss)\b/i) ?? 1;
     return { steps: [pick], inferred: true };
   });

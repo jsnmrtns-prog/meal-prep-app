@@ -89,7 +89,7 @@ test("1. the method is kept in order, with every required ingredient used where 
 });
 
 test("1. regression: without the cook-pasta step, the macro sums still pass but the recipe can't be verified", () => {
-  const cut = tacoText.replace(/^Add the crushed tomatoes and broth.*\n/m, "");
+  const cut = tacoText.replace(/^Add the crushed tomatoes and broth.*\n/m, "").replace(/^Cover, turn the heat to low.*\n/m, "");
   const r = importText(cut, { broth: 171538 });
   const calc = calculateRecipe(r, db);
   const plan = { yields, packages: settings.packages, shopping: buildShoppingList(r, calc, db, yields, settings.packages), portioning: portionRecipe(r, calc, yields) };
@@ -228,4 +228,61 @@ test("7. packages from aggregated usable weights: 433 g macaroni = one 16 oz box
   assert.equal(count(/beef/), 4);
   // Ground turkey has a package size too, so it isn't "at least 5 lb 2 oz".
   assert.ok(settings.packages.some((p) => p.key === "ground-turkey-1lb"));
+});
+
+// ---------- the real web print: two pages, the browser's header on each ----------
+
+test("1. a two-page web print (date + page title header, address + '1/2' footer) is one recipe with every step", async () => {
+  const { findRecipes } = await import("../../src/engine/index.ts");
+  const page1 = [
+    "12/7/26, 10:05 AM", "Skillet Mac", "", "A quick one pot dinner.", "Prep Time 10 mins", "Servings: 5 Calories: 600kcal", "",
+    "Ingredients", "2 lbs ground beef 93/7", "1 tbsp oil", "10 oz macaroni", "1 medium red bell pepper", "1 medium green bell pepper",
+    "1 bunch green onions", "1 can crushed tomatoes", "2 cups broth", "1 cup milk", "2 tbsp chili powder", "2 tsp ground cumin",
+    "0.75 cup shredded cheese", "salt and pepper to taste", "", "Instructions", "For the Pasta",
+    "1. Wash and dice your peppers. Slice the green onions.", "Separate the tops for garnishing and the whites for cooking.",
+    "2. In a large pot, heat the oil and brown the ground beef with a little salt.",
+    "3. Add your peppers and green onion whites and cook until soft.",
+    "4. Measure out all of your spices. Dump in the spices and cook for a minute.",
+    "https://example.com/wprm_print/skillet-mac", "1/2",
+  ].join("\n");
+  const page2 = [
+    "12/7/26, 10:05 AM", "", "Skillet Mac - THE RECIPE SITE",
+    "5. Add the crushed tomatoes and broth. Bring to a boil and add in the pasta.",
+    "6. Cover and cook on low for 10-12 minutes until the pasta is cooked.",
+    "7. Turn off the heat and stir in the milk. Adjust with salt and pepper as needed.",
+    "Plating", "1. This recipe makes 5 servings. Divide the contents of the pot evenly between your containers.",
+    "2. Measure out the shredded cheese and divide it evenly over each dish. Finish by garnishing with the green onion tops.",
+    "Nutrition", "Calories: 600kcal | Carbohydrates: 50g | Protein: 50g | Fat: 20g",
+    "https://example.com/wprm_print/skillet-mac", "2/2",
+  ].join("\n");
+  const found = findRecipes([page1, page2]);
+  assert.equal(found.length, 1);
+  assert.deepEqual(found[0]!.pages, [1, 2]);
+  const p = parseRecipeText(found[0]!.text);
+  assert.equal(p.title, "Skillet Mac");
+  assert.equal(p.steps.length, 9);
+  assert.match(p.steps[4]!, /^Add the crushed tomatoes and broth/);
+  assert.ok(!p.steps.some((s) => /https?:|THE RECIPE SITE|\b[12]\/2\b|10:05/.test(s)), p.steps.join(" | "));
+
+  // Through preferences and cooking: one divide step with the plan's count, cheese per dish, spices at "the spices",
+  // the green onions' parts sentence gone, black pepper only where it seasons.
+  const r = importText(found[0]!.text, { broth: 171538 });
+  const steps = stepText(prepared(r), 6);
+  const macaroni = line(r, /macaroni/).id;
+  assert.ok(!line(r, /macaroni/).stepsInferred, "\"the pasta\" is the macaroni");
+  assert.match(steps[4]!, new RegExp(`add in the pasta \\(${macaroni}\\)`));
+  assert.equal(steps[0], "Wash and dice your peppers (red-bell-pepper +green-bell-pepper).");
+  assert.match(steps[3]!, /all of your spices \(chili-powder \+ground-cumin\)/);
+  assert.match(steps[7]!, /^This makes 6 containers\. Divide the contents of the pot evenly between your containers \(6 containers:/);
+  assert.match(steps[8]!, /shredded cheese \(shredded-cheese each\/6\) and divide it evenly over each dish\.$/);
+  assert.match(steps[6]!, /salt \(salt\) and pepper \(pepper\) as needed/);
+  const { stepsDivide } = await import("../../src/engine/index.ts");
+  assert.equal(stepsDivide(prepared(r)), true, "no extra 'Divide into 6 containers' step");
+});
+
+test("4. a recipe card's grey note after the name stays out of it: '2 poblano peppers green peppers work fine'", () => {
+  const p = parseRecipeText("Ingredients\n2 poblano peppers green peppers work fine\n1 Tbsp garlic minced\nInstructions\nDice the peppers.").ingredients;
+  assert.equal(p[0]!.name, "poblano peppers");
+  assert.equal(p[0]!.prep, "green peppers work fine");
+  assert.equal(p[1]!.name, "garlic");
 });

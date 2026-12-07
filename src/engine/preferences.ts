@@ -90,12 +90,15 @@ const VERB_AFTER = /^(?:saut|cook|stir|mix|toss|serve|combine|set|let|simmer|fry
  * "chives, lime"), or the whole sentence dropped when it's only about that ingredient
  * ("Garnish with the greens of the green onions.").
  */
+/** A sentence only about an onion's or leek's parts: "Separate the tops for garnishing and the whites for cooking." */
+const PARTS_ONLY = /^\W*(?:\w+\s+){0,3}(?:the\s+)?(?:green\s+|white\s+)?(?:tops|whites|greens|bulbs|white parts|green parts)\b[^.]*\.?\s*$/i;
+
 export function withoutIngredient(text: string, terms: string[], unless: string[] = []): string {
   const sorted = [...terms].sort((a, b) => b.length - a.length).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   if (sorted.length === 0) return text;
   const term = `(?:${sorted.join("|")})`;
   // An amount, "the", a part ("the whites of"), modifiers, the name, a part after it ("green onion tops"), a note in brackets.
-  const QTY = `(?:(?:\\d+(?:[./]\\d+)?|[½¼¾⅓⅔⅛])\\s*(?:tsp|teaspoons?|tbsp|tablespoons?|cups?|g|grams?)?\\.?\\s+)?`;
+  const QTY = `(?:(?:\\d+(?:[./]\\d+)?|[½¼¾⅓⅔⅛])\\s*(?:tsp|teaspoons?|tbsp|tablespoons?|cups?|g|grams?)?\\.?\\s+(?:of\\s+)?)?`;
   const PART = `(?:whites?|greens?|tops?|bottoms?|bulbs?|white parts?|green parts?)`;
   const P = `${QTY}(?:(?:the|some)\\s+)?(?:(?:the )?${PART} of (?:the )?)?(?:(?:some|a little|a handful of|a pinch of|a sprinkle of|fresh(?:ly)?|finely|roughly|thinly|coarsely)\\s+)*(?:\\(optional\\)\\s*)?(?:chopped |minced |sliced |diced |torn |grated |fresh )?${term}(?:\\s+${PART})?(?:\\s*\\([^)]*\\))?`;
   // "Slice the green onions, keeping the tops for garnish.": a sentence that prepares only this ingredient goes.
@@ -104,12 +107,24 @@ export function withoutIngredient(text: string, terms: string[], unless: string[
   const blocked = (t: string) => unless.some((u) => t.toLowerCase().includes(u.toLowerCase()));
   const sentences = text.split(/(?<=[.!?])\s+/);
   const out: string[] = [];
+  let droppedPrep = false;
   for (const sentence of sentences) {
+    // "Cut the green onions. Separate the tops for garnish and the whites for cooking.": the next
+    // sentence about its parts goes with it.
+    if (droppedPrep && PARTS_ONLY.test(sentence)) {
+      droppedPrep = false;
+      continue;
+    }
     if (!has.test(sentence) || blocked(sentence)) {
+      droppedPrep = false;
       out.push(sentence);
       continue;
     }
-    if (prepOnly.test(sentence)) continue;
+    if (prepOnly.test(sentence)) {
+      droppedPrep = true;
+      continue;
+    }
+    droppedPrep = false;
     let s = sentence;
     let removed = false;
     const tryRemove = (re: RegExp, by: string | ((...m: string[]) => string)) => {
@@ -134,7 +149,10 @@ export function withoutIngredient(text: string, terms: string[], unless: string[
       tryRemove(new RegExp(`(?:,\\s*|\\s+(?:and|&)\\s+)?${P}`, "i"), "");
     }
     if (!removed || has.test(s) || /^\W*(?:add|garnish(?: with)?|sprinkle(?: with)?|top(?: with)?|stir in|toss in|mix in|serve with|finish with)\W*(?:and\b.*)?$/i.test(s.trim())) continue; // only about it: drop the sentence
-    out.push(s.replace(/\s{2,}/g, " ").replace(/\s+([,.;])/g, "$1").replace(/,\s*,/g, ","));
+    let tidy = s.replace(/\s{2,}/g, " ").replace(/\s+([,.;])/g, "$1").replace(/,\s*,/g, ",");
+    // Two things left of a list of three: "with cheese, and salsa" → "with cheese and salsa".
+    if ((tidy.match(/,/g) ?? []).length === 1) tidy = tidy.replace(/,(\s+and\s)/, "$1");
+    out.push(tidy);
   }
   const result = out.join(" ").trim();
   return result || "Skip this step: it's only for an ingredient you leave out.";

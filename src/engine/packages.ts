@@ -34,6 +34,7 @@ export const SEED_PACKAGES: PackageEntry[] = [
   { key: "ground-beef-1lb", fdcIds: [173110, 2514743, 2514744, 171790, 171796, 173111], rule: { kind: "package", label: "1 lb package", size: { kind: "mass", amount: 1, unit: "lb" } }, verified: false },
   { key: "white-rice-2lb", fdcIds: [168877, 169756, 2512381], rule: { kind: "package", label: "2 lb bag", size: { kind: "mass", amount: 2, unit: "lb" } }, verified: false },
   { key: "brown-rice-2lb", fdcIds: [169703, 2512380], rule: { kind: "package", label: "2 lb bag", size: { kind: "mass", amount: 2, unit: "lb" } }, verified: false },
+  { key: "crushed-tomatoes-28oz", fdcIds: [2685581, 170501], rule: { kind: "package", label: "28 oz can", size: { kind: "mass", amount: 28, unit: "oz" } }, verified: false },
   { key: "ground-turkey-1lb", fdcIds: [2514747, 172850, 171505, 174493, 172847], rule: { kind: "package", label: "1 lb package", size: { kind: "mass", amount: 1, unit: "lb" } }, verified: false },
   { key: "garlic-head", fdcIds: [169230, 1104647], rule: { kind: "package", label: "head of garlic (about 10 cloves)", size: { kind: "mass", amount: 50, unit: "g" } }, verified: false },
   { key: "pasta-16oz", fdcIds: [169736, 168927, 2758998], rule: { kind: "package", label: "16 oz box", size: { kind: "mass", amount: 16, unit: "oz" } }, verified: false },

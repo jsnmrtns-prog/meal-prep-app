@@ -938,6 +938,8 @@ export function buyText(item: ShoppingItem): string {
       return `${b.count} × ${b.label}`;
     case "each": {
       const n = `${b.count} ${countLabel(b.label, b.count)}`;
+      // Produce varies in size: the weight tells the shopper how much, whatever the size.
+      if (item.category === "Produce" && b.count > 1 && item.usableGrams >= 200) return `${n} (about ${imperial(item.purchaseGrams)} in all)`.replace(/\.0 oz/g, " oz");
       // A can or jar says its net weight, so the shopper picks the right size.
       if (/^(?:can|jar|bottle|carton|box|bag|tub)$/i.test(b.label) && b.eachGrams > 0 && !item.drained) return `${n} (about ${imperial(b.eachGrams)} each)`.replace(/\.0 oz/g, " oz");
       if (item.drained) return `${n} (enough for ${imperialAtLeast(item.usableGrams)} drained)`;

@@ -11,7 +11,7 @@
  * step doesn't name the ingredient (the app worked out where it goes), the
  * amount is listed after the step instead: "Also: avocado oil (1 Tbsp)".
  */
-import { BLACK_PEPPER, stepMentionsLine } from "./audit.ts";
+import { BLACK_PEPPER, WORD_ALIASES, stepMentionsLine } from "./audit.ts";
 import type { IngredientLine, Recipe } from "./recipe.ts";
 import { isMassUnit, massToGrams } from "./units.ts";
 import { SAUCE_GROUP } from "./optimizer.ts";
@@ -76,14 +76,16 @@ const QUALIFIER = /^(?:black|white|red|green|yellow|orange|bell|sweet|brown|caye
 function mentionPass(text: string, name: string, taken: [number, number][], strict: boolean): [number, number] | null {
   if (!stepMentionsLine(text, name)) return null;
   const distinctive = (name.toLowerCase().match(WORD) ?? []).filter((w) => w.length >= 3 && !/^(?:and|with|the|for|of|or|red|green|yellow|white|black|fresh|large|small|medium|lean|light|low|fat|free|raw|cooked|uncooked|dry|dried|frozen|chopped|diced|sliced|minced|grated|shredded|boneless|skinless)$/.test(w));
-  const nameWords = new Set((name.toLowerCase().match(WORD) ?? []).flatMap((w) => [w, w.replace(/(?:es|s)$/, "")]));
+  const nameWords = new Set((name.toLowerCase().match(WORD) ?? []).flatMap((w) => [w, w.replace(/(?:es|s)$/, ""), ...(WORD_ALIASES[w] ?? []).filter((a) => !a.includes(" "))]));
   const words = [...text.matchAll(WORD)];
   const same = (w: string) => nameWords.has(w.toLowerCase()) || nameWords.has(w.toLowerCase().replace(/(?:es|s)$/, ""));
   const free = (a: number, b: number) => !taken.some(([x, y]) => a < y && b > x);
   for (let i = 0; i < words.length; i++) {
     const before = words[i - 1];
     const pair = before ? text.slice(before.index!, words[i]!.index! + words[i]![0].length) : words[i]![0];
-    if (!same(words[i]![0]) || !(stepMentionsLine(words[i]![0], name) || stepMentionsLine(pair, name))) continue;
+    const blackPepper = BLACK_PEPPER.test(name.trim());
+    const around = text.slice(Math.max(0, words[i]!.index! - 40), words[i]!.index! + words[i]![0].length + 14);
+    if (!same(words[i]![0]) || !(blackPepper ? stepMentionsLine(around, name) : stepMentionsLine(words[i]![0], name) || stepMentionsLine(pair, name))) continue;
     // Back up and run forward over the ingredient's own words ("sauce" → "soy sauce").
     let s0 = i;
     while (s0 > 0 && same(words[s0 - 1]![0]) && text.slice(words[s0 - 1]!.index! + words[s0 - 1]![0].length, words[s0]!.index!).trim() === "") s0--;
@@ -116,7 +118,16 @@ function mentionPass(text: string, name: string, taken: [number, number][], stri
 const STATED_AMOUNT = /(?:^|[\s(])((?:\d+\s+)?(?:\d+(?:[./]\d+)?|[½¼¾⅓⅔⅛])(?:\s*(?:-|–|to)\s*(?:\d+(?:[./]\d+)?|[½¼¾⅓⅔⅛]))?\s*(?:tsp|teaspoons?|tbsp|tablespoons?|cups?|oz|ounces?|g|grams?|lbs?|pounds?|ml|cloves?|cans?|large|medium|small)?\.?\s+(?:of\s+)?(?:the\s+)?)$/i;
 /** "Top each with cheese", "add to each container": the amounts after it are per container. */
 const EACH_BEFORE = /\b(?:(?:top|sprinkle|garnish|spoon|drizzle|add|put|place|finish)\w*\s+each\b|\beach\s+(?:container|serving|portion|meal|bowl|box)\b)/i;
+/** "the shredded cheese and divide it evenly over each dish". */
+const EACH_AFTER = /^[^.]{0,30}\b(?:divide|split|spread|sprinkle)\w*\s+(?:it|them)\b[^.]{0,20}\b(?:over|between|among|on(?:to)?)\s+(?:each|every|the|your)\s+(?:dish|dishes|containers?|bowls?|portions?|servings?|meals?)\b/i;
 const PER_CONTAINER_AFTER = /^[^.]{0,12}\b(?:each|per (?:container|serving|portion|meal|bowl))\b/i;
+
+/** "Divide the contents evenly between your containers" (no number): the plan's count goes in. */
+const DIVIDE_ANY = /\b((?:divide|split|portion|distribute)\w*\b[^.]*?\b(?:into|between|among|amongst)\s+(?:each of\s+)?(?:your|the)\s+(?:meal[- ]prep\s+)?(?:containers|bowls|boxes|dishes))\b/i;
+/** "This recipe makes 5 servings.": the plan makes a different number. */
+const MAKES = /\b(?:this|the) recipe makes \d+\s+(?:servings|portions|meals|containers)\b\.?\s*/i;
+/** "the spices", "all of the seasonings": every spice the steps don't name on its own. */
+const SPICES = /\b(?:all (?:of )?(?:the|your) |the |your )?(?:spices|seasonings|spice mix|spice blend)\b/i;
 
 const DIVIDE = /\b((?:divide|split|portion|distribute|share)\w*\b[^.]*?\b(?:into|between|among)\s+)(\d+)(\s+(?:equal\s+)?(?:portions|containers|servings|meals|bowls|boxes|parts|equal))/i;
 
@@ -210,6 +221,8 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions, grams
     // "Divide into 5 portions" follows the plan's number of containers.
     // The container weights are a forecast; weighing the cooked batch makes the split exact.
     let text = step.text.replace(DIVIDE, (_m, a: string, num: string, b: string) => `${a}${num === String(containers) ? num : String(containers)}${b} (weigh the finished batch and split it evenly)`);
+    if (!DIVIDE.test(step.text)) text = text.replace(DIVIDE_ANY, (m: string) => `${m} (${containers} containers: weigh the finished batch and split it evenly)`);
+    text = text.replace(MAKES, `This makes ${containers} containers. `).trim();
     // "Drizzle with ~50 g ranch per serving" when rounding made the batch a little more or less:
     // say what each serving really gets, so the whole batch (what's counted) is used.
     if (grams) {
@@ -282,12 +295,28 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions, grams
     // "Dice the bell peppers" names the red and the green one together: both amounts go there.
     for (const line of here) {
       if (placed.has(line.id) || line.stepsInferred) continue;
-      const tail = (line.name.toLowerCase().match(WORD) ?? []).slice(-2).join(" ").replace(/(?:es|s)$/, "");
-      if (tail.split(" ").length < 1 || tail.length < 4) continue;
-      const host = inserts.find((ins) => ins.from !== undefined && new RegExp(`\\b${tail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:e?s)\\b`, "i").test(text.slice(ins.from, ins.at)));
+      const tail = ((line.name.toLowerCase().match(WORD) ?? []).at(-1) ?? "").replace(/(?:es|s)$/, "");
+      if (tail.length < 4 || BLACK_PEPPER.test(line.name.trim())) continue;
+      // The words cover both (plural): "the bell peppers", "your peppers".
+      const host = inserts.find((ins) => {
+        if (ins.from === undefined) return false;
+        const hostLine = recipe.lines.find((l) => l.id === ins.lineId)!;
+        const hostTail = ((hostLine.name.toLowerCase().match(WORD) ?? []).at(-1) ?? "").replace(/(?:es|s)$/, "");
+        return hostTail === tail && new RegExp(`\\b${tail}(?:e?s)\\b`, "i").test(text.slice(ins.from, ins.at));
+      });
       if (!host) continue;
       host.with = [...(host.with ?? []), line.id];
       placed.add(line.id);
+    }
+    // "dump in all of the spices": the spices this step adds go right there.
+    const spiceWord = SPICES.exec(text);
+    if (spiceWord) {
+      const spices = here.filter((l) => !placed.has(l.id) && l.role === "seasoning" && !SPLITTABLE(l));
+      const at = spiceWord.index + spiceWord[0].length;
+      if (spices.length && !taken.some(([x, y]) => at > x && at <= y)) {
+        inserts.push({ at, lineId: spices[0]!.id, ...(spices.length > 1 ? { with: spices.slice(1).map((l) => l.id) } : {}) });
+        for (const l of spices) placed.add(l.id);
+      }
     }
     for (const line of here) if (!placed.has(line.id)) also.push(line.id);
     // "Top each with … ¼ cup salsa" when the salsa's amount was written in an earlier step: the plan's amount per container here too.
@@ -324,15 +353,18 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions, grams
     for (const ins of inserts) {
       if (ins.from === undefined) continue;
       const before = text.slice(0, ins.from);
-      const m = STATED_AMOUNT.exec(before);
-      if (m) cuts.push([ins.from - m[1]!.length, ins.from]);
+      const adj = /(?:^|\s)((?:minced|chopped|diced|sliced|grated|shredded|fresh|ground|dried|crushed|melted|softened)\s+)$/i.exec(before);
+      const upTo = adj ? ins.from - adj[1]!.length : ins.from;
+      const m = STATED_AMOUNT.exec(text.slice(0, upTo));
+      if (m) cuts.push([upTo - m[1]!.length, upTo]);
       const sentence = sentencesOf(text).reduce<{ start: number; s: string } | null>((acc, x, k, all) => {
         const start = all.slice(0, k).join("").length;
         return ins.from! >= start && ins.from! < start + x.length ? { start, s: x } : acc;
       }, null);
       if (sentence && containers > 1) {
         const inSentence = sentence.s.slice(0, ins.from! - sentence.start);
-        if (EACH_BEFORE.test(inSentence) || PER_CONTAINER_AFTER.test(text.slice(ins.at, ins.at + 30))) ins.each = containers;
+        const after = sentence.s.slice(ins.at - sentence.start);
+        if (EACH_BEFORE.test(inSentence) || PER_CONTAINER_AFTER.test(text.slice(ins.at, ins.at + 30)) || EACH_AFTER.test(after)) ins.each = containers;
       }
     }
     const cut = (a: number, b: number) => {
@@ -395,5 +427,5 @@ export function cookingSteps(recipe: Recipe, containers = recipe.portions, grams
 
 /** True when some step already says how to divide the batch. */
 export function stepsDivide(recipe: Recipe): boolean {
-  return recipe.steps.some((s) => DIVIDE.test(s.text));
+  return recipe.steps.some((s) => DIVIDE.test(s.text) || DIVIDE_ANY.test(s.text));
 }
