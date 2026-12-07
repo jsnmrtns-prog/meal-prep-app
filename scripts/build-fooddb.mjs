@@ -26,6 +26,17 @@ export const NUTRIENTS = [
   { key: "sodium", unit: "mg", numbers: ["307"] },
   { key: "satFat", unit: "g", numbers: ["606"] },
   { key: "water", unit: "g", numbers: ["255"] },
+  // Optional detail (0.14.0): shown on the "More nutrition" page only, never used in scaling.
+  { key: "cholesterol", unit: "mg", numbers: ["601"] },
+  { key: "potassium", unit: "mg", numbers: ["306"] },
+  { key: "calcium", unit: "mg", numbers: ["301"] },
+  { key: "iron", unit: "mg", numbers: ["303"] },
+  { key: "magnesium", unit: "mg", numbers: ["304"] },
+  { key: "zinc", unit: "mg", numbers: ["309"] },
+  { key: "vitaminA", unit: "µg", numbers: ["320"] }, // RAE
+  { key: "vitaminC", unit: "mg", numbers: ["401"] },
+  { key: "vitaminD", unit: "µg", numbers: ["328"] }, // D2 + D3
+  { key: "vitaminB12", unit: "µg", numbers: ["418"] },
 ];
 
 // Energy of record, in priority order: USDA "Energy" (208), then Atwater
@@ -116,6 +127,7 @@ function finishFood({ fdcId, dataset, description, category, byNumber, portions,
     }
     return null;
   });
+  while (values.length > 9 && values[values.length - 1] === null) values.pop(); // unknown extras at the end are left off
   return [fdcId, dataset, description, categoryIndex(category), energySource, values, portions, factors];
 }
 

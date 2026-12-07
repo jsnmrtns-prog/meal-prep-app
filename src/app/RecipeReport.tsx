@@ -39,6 +39,7 @@ import { grams, imperial, imperialAtLeast, weight } from "./format.ts";
 import { shareText, useShopping } from "./ShoppingScreen.tsx";
 import { useUserData } from "./store.tsx";
 import { BackLink, go, useEngine, type Engine } from "./ui.tsx";
+import { CookNotes, MadeIt, MoreNutrition, RecipeTools } from "./RecipeExtras.tsx";
 
 export const STATUS_TEXT: Record<RecipeStatus, { label: string; tone: "good" | "ok" | "warn" | "bad"; detail: string }> = {
   verified: { label: "Verified", tone: "good", detail: "Every check passed with no assumptions." },
@@ -115,43 +116,6 @@ function quantityText(q: Quantity, g: number): string {
   return `${amountText(q.amount)} ${label}`;
 }
 
-export function RecipeLibrary(): ReactElement {
-  const { recipes, settings } = useUserData();
-  const { engine } = useEngine();
-  return (
-    <>
-      <button className="primary-action" onClick={() => go("/recipes/new")}>New recipe</button>
-      <section className="section" data-testid="library">
-        <h2 className="section__title">Library</h2>
-        <div className="card">
-          {recipes.length === 0 && <div className="empty"><p>No recipes yet. Tap New recipe to add one.</p></div>}
-          {recipes.map((r) => <LibraryRow key={r.id} saved={r} engine={engine} settings={settings} />)}
-        </div>
-        <p className="footnote">Values are per serving at the recipe's own amounts, with your preferences applied. Open a recipe and pick a preset to scale it.</p>
-      </section>
-    </>
-  );
-}
-
-function LibraryRow({ saved, engine, settings }: { saved: SavedRecipe; engine: Engine | null; settings: Settings }): ReactElement {
-  const sum = useMemo(() => (engine ? quickSummary(saved.recipe, engine, settings) : null), [engine, saved, settings]);
-  const s = sum ? STATUS_TEXT[sum.status] : null;
-  const dish = useMemo(() => summarizeSaved(saved.recipe).dish, [saved]);
-  return (
-    <a className="food-row" href={`#/recipes/${encodeURIComponent(saved.id)}`}>
-      <span className="food-row__name">{saved.favorite ? "★ " : ""}{saved.recipe.name}</span>
-      {dish && <span className="food-row__summary">{dish}</span>}
-      <span className="food-row__meta">
-        {sum
-          ? `${r0(sum.kcal)} kcal · P ${r0(sum.protein)} g · C ${r0(sum.carbs)} g · F ${r0(sum.fat)} g per serving · `
-          : engine ? "Can't calculate yet · " : "Calculating… "}
-        {s && <span className={`badge badge--${s.tone}`}>{s.label}</span>}
-        {saved.origin === "reference" && <span className="badge badge--muted">Reference</span>}
-      </span>
-    </a>
-  );
-}
-
 /** What the recipe is, in a sentence or two, worked out from its ingredients and steps. */
 function RecipeSummaryCard({ recipe }: { recipe: Recipe }): ReactElement | null {
   const sum = useMemo(() => summarizeSaved(recipe), [recipe]);
@@ -204,6 +168,7 @@ function RecipeActions({ saved }: { saved: SavedRecipe }): ReactElement {
       <a className="action" href={`#/recipes/${id}/edit`}>Edit</a>
       <button className="action" onClick={() => void duplicateRecipe(saved.id).then((nid) => go(`/recipes/${encodeURIComponent(nid)}/edit`))}>Duplicate</button>
       <button className="action" onClick={() => void toggleFavorite(saved.id)}>{saved.favorite ? "★ Favorite" : "☆ Favorite"}</button>
+      <MadeIt saved={saved} />
       {saved.versions.length > 0 && <a className="action" href={`#/recipes/${id}/versions`}>Versions ({saved.versions.length})</a>}
       <button
         className="action action--danger"
@@ -289,6 +254,7 @@ export function RecipeReportScreen({ id, presetId }: { id: string; presetId: str
       <RecipeActions saved={saved} />
       <PresetPicker recipeId={saved.id} presetId={presetId} presets={settings.presets} />
       <AddToList recipeId={saved.id} presetId={presetId} option={pickedTitle} />
+      <RecipeTools saved={saved} presetId={presetId} choice={pickedTitle} />
     </>
   );
   if (!view || !engine) return <>{header}<p className="lead">Calculating…</p></>;
@@ -310,6 +276,8 @@ export function RecipeReportScreen({ id, presetId }: { id: string; presetId: str
           <ContainerSection portioning={data.portioning} />
           <AuditSection report={data.report} />
         </Fold>
+        <Fold title="More nutrition" testId="more-fold"><MoreNutrition calc={data.calc} db={engine.db} /></Fold>
+        <CookNotes saved={saved} />
         <NotesSection notes={recipe.notes} />
         <SourceSection recipe={recipe} />
       </>
@@ -357,6 +325,7 @@ export function RecipeReportScreen({ id, presetId }: { id: string; presetId: str
           options={!picked && choices.length > 0 ? <OptionsSection options={choices} onPick={pick} heading="Other options" /> : null}
         />
       )}
+      {plan && <CookNotes saved={saved} />}
       {!result.ok && choices.length === 0 && <p className="lead">No option within the app's limits works for this recipe and preset.</p>}
     </>
   );
@@ -414,6 +383,7 @@ function PlanView({ plan, engine, recipe, options }: { plan: OptimizedPlan; engi
         <ContainerSection portioning={data.portioning} />
         <AuditSection report={data.report} />
       </Fold>
+      <Fold title="More nutrition" testId="more-fold"><MoreNutrition calc={data.calc} db={engine.db} /></Fold>
       <NotesSection notes={recipe.notes} />
     </>
   );
@@ -502,7 +472,7 @@ function ordered<T extends { added?: "prep" | "store" }>(steps: T[], divide: str
 }
 
 /** For the ingredient list: cups, spoons and pieces also get their weight, so nothing is left to guess. */
-function listAmount(line: IngredientLine, g: number): string {
+export function listAmount(line: IngredientLine, g: number): string {
   const base = cookAmount(line, g);
   if (line.quantity.kind === "mass" || !(g > 0)) return base;
   const w = g >= 100 ? imperial(g) : grams(g);
@@ -675,6 +645,8 @@ export function CookView({ data, perMeal, notes, targets, forPrint = false }: { 
         {!forPrint && <span className={`badge badge--${s.tone}`}>{s.label}</span>}
       </div>
 
+      <div className="cook__cols">
+      <div className="cook__col cook__col--ing">
       <h3 className="section__title">Ingredients</h3>
       <div className="card" data-testid="cook-ingredients">
         {recipe.lines.map((l) => {
@@ -691,7 +663,9 @@ export function CookView({ data, perMeal, notes, targets, forPrint = false }: { 
           );
         })}
       </div>
+      </div>
 
+      <div className="cook__col cook__col--steps">
       {notes.length > 0 && <div className="cook__notes">{notes.map((n) => <p key={n} className="note">{n}</p>)}</div>}
 
       <h3 className="section__title">Steps</h3>
@@ -706,6 +680,8 @@ export function CookView({ data, perMeal, notes, targets, forPrint = false }: { 
           {!stepsDivide(recipe) && <li>Divide into <strong className="amt">{data.portioning.portions} containers</strong>, about {weight(data.portioning.perContainerGrams)} each (an estimate: weigh the finished batch for exact portions).</li>}
           {steps.filter((st) => st.added === "store").map((st, i) => <li key={`s${i}`}>{st.parts.map((p) => (p.kind === "text" ? p.text : "")).join("")}</li>)}
         </ol>
+      </div>
+      </div>
       </div>
       {!forPrint && (
         <div className="actions actions--center">

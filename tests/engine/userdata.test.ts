@@ -149,3 +149,57 @@ test("a new device starts blank; the setup's plan is valid and a shopping list s
   const r = checkBackup({ app: "meal-prep-app", schema: 1, exportedAt: "2026-01-01", engineVersion: "x", settings: s, recipes: [] });
   assert.ok(r.ok, JSON.stringify(!r.ok && r.problems));
 });
+
+test("adding a backup erases nothing: new recipes added, the newer edit wins, the older one kept as a version", async () => {
+  const { mergeBackup } = await import("../../src/engine/index.ts");
+  const phoneSettings = { ...defaultSettings(), onboarded: true };
+  const teriyakiPhone = updateSavedRecipe(newSavedRecipe(teriyaki, "imported", t0), { ...teriyaki, portions: teriyaki.portions + 1 }, t1);
+  const tacoPhone = newSavedRecipe(taco, "imported", t0);
+  const backup = makeBackup(phoneSettings, [teriyakiPhone, tacoPhone], t1);
+
+  // A new computer: blank, takes everything including the settings.
+  const blank = mergeBackup({ settings: blankSettings(), recipes: [] }, backup);
+  assert.equal(blank.added, 2);
+  assert.equal(blank.tookSettings, true);
+  assert.equal(blank.settings.onboarded, true);
+  assert.deepEqual(blank.settings.presets.map((p) => p.id), phoneSettings.presets.map((p) => p.id));
+
+  // A computer that already has an older teriyaki and its own extra recipe and preset.
+  const older = newSavedRecipe(teriyaki, "imported", t0);
+  const own = newSavedRecipe({ ...taco, id: "my-own", name: "My own" }, "manual", t0);
+  const mine = { ...defaultSettings(), onboarded: true, presets: [firstPreset({ kcal: 600, protein: 60, carbsMin: 40, meals: 5 })] };
+  const m = mergeBackup({ settings: mine, recipes: [older, own] }, backup);
+  assert.equal(m.tookSettings, false);
+  assert.equal(m.added, 1); // taco
+  assert.equal(m.updated, 1); // teriyaki from the backup is newer
+  assert.equal(m.recipes.length, 3);
+  assert.ok(m.recipes.some((r) => r.id === "my-own"), "own recipe kept");
+  const t = m.recipes.find((r) => r.id === older.id)!;
+  assert.equal(t.recipe.portions, teriyaki.portions + 1);
+  assert.ok(t.versions.some((v) => v.recipe.portions === teriyaki.portions), "older copy kept as a version");
+  assert.equal(m.settings.presets[0]!.kcal, 600, "own preset kept first");
+  assert.equal(m.settings.presets.length, 1 + phoneSettings.presets.length);
+  assert.equal(m.presetsAdded, phoneSettings.presets.length);
+
+  // Adding the same backup twice changes nothing more.
+  const again = mergeBackup({ settings: m.settings, recipes: m.recipes }, backup);
+  assert.equal(again.added + again.updated, 0);
+  assert.equal(again.recipes.length, 3);
+  assert.equal(again.presetsAdded, 0);
+});
+
+test("notes and 'last made' survive a backup check and a merge (latest 'made' date wins)", async () => {
+  const { mergeBackup } = await import("../../src/engine/index.ts");
+  const s = { ...defaultSettings(), onboarded: true };
+  const phone = { ...newSavedRecipe(taco, "imported", t0), cookNotes: "Cook liked this one", lastMadeAt: "2026-12-01T18:00:00.000Z" };
+  const computer = { ...newSavedRecipe(taco, "imported", t0), lastMadeAt: "2026-11-20T18:00:00.000Z" };
+  const backup = makeBackup(s, [phone], t1);
+  assert.equal(checkBackup(JSON.parse(JSON.stringify(backup))).ok, true);
+  const m = mergeBackup({ settings: s, recipes: [computer] }, backup);
+  const r = m.recipes[0]!;
+  assert.equal(r.cookNotes, "Cook liked this one");
+  assert.equal(r.lastMadeAt, "2026-12-01T18:00:00.000Z");
+  const bad = JSON.parse(JSON.stringify(backup));
+  bad.recipes[0].lastMadeAt = "not a date";
+  assert.equal(checkBackup(bad).ok, false);
+});

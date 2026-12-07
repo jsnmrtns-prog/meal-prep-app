@@ -379,7 +379,7 @@ await check("a new preset can be made and used to scale a recipe", async () => {
   await page.getByLabel("Protein grams").fill("60");
   await page.getByLabel("Meals").fill("5");
   await page.getByRole("button", { name: "Save" }).click();
-  await page.getByText("Saved on this phone.").waitFor();
+  await page.getByText("Saved on this device.").waitFor();
   await page.goto(`${url}#/recipes/chicken-and-rice-bowl`);
   await page.getByTestId("preset-picker").locator("select").selectOption({ label: "Lean cut (600 kcal)" });
   await page.getByTestId("preset-line").getByText(/Lean cut: 600 kcal · at least 60 g protein · 5 meals/).waitFor();
@@ -394,19 +394,19 @@ await check("a food to avoid flags recipes that contain it", async () => {
   await page.getByLabel("Avoid item 1 name").fill("Rice");
   await page.getByLabel("Avoid item 1 words").fill("rice");
   await page.getByRole("button", { name: "Save" }).click();
-  await page.getByText("Saved on this phone.").waitFor();
+  await page.getByText("Saved on this device.").waitFor();
   await page.goto(`${url}#/recipes/chicken-and-rice-bowl`);
   await page.getByTestId("recipe-status").getByText("Needs review").waitFor();
   await page.getByText(/which is on your avoid list \(Rice\)/).first().waitFor();
   await page.goto(`${url}#/settings/allergies`);
   await page.getByRole("button", { name: "Remove" }).click();
   await page.getByRole("button", { name: "Save" }).click();
-  await page.getByText("Saved on this phone.").waitFor();
+  await page.getByText("Saved on this device.").waitFor();
 });
 
 await check("backup exports, a damaged file is refused, and restore brings data back", async () => {
   await page.goto(`${url}#/settings/backup`);
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /Export a backup/ }).click()]);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /Save a backup/ }).click()]);
   const file = join(outDir, "backup.json");
   await download.saveAs(file);
   const backup = JSON.parse(await readFile(file, "utf8"));
@@ -414,7 +414,7 @@ await check("backup exports, a damaged file is refused, and restore brings data 
   assert.ok(backup.recipes.some((r) => r.id === "chicken-and-rice-bowl"));
 
   await page.getByLabel("Backup file").setInputFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from('{"app":"meal-prep-app","schema":1}') });
-  await page.getByTestId("backup-problems").getByText("Can't restore this file:").waitFor();
+  await page.getByTestId("backup-problems").getByText("Can't open this file:").waitFor();
 
   // Delete the recipe, then restore it from the backup.
   await page.goto(`${url}#/recipes/chicken-and-rice-bowl`);
@@ -424,7 +424,16 @@ await check("backup exports, a damaged file is refused, and restore brings data 
   assert.equal(await page.getByTestId("library").getByRole("link", { name: /Chicken and Rice Bowl/ }).count(), 0);
   await page.goto(`${url}#/settings/backup`);
   await page.getByLabel("Backup file").setInputFiles(file);
-  await page.getByTestId("backup-preview").getByRole("button", { name: "Replace everything with this backup" }).click();
+  // "Add to this device" brings the deleted recipe back and erases nothing.
+  await page.getByTestId("backup-preview").getByRole("button", { name: "Add to this device" }).click();
+  await page.getByTestId("backup-status").getByText(/1 recipe added.*Nothing was erased/).waitFor();
+  await page.goto(`${url}#/recipes`);
+  await page.getByTestId("library").getByRole("link", { name: /Chicken and Rice Bowl/ }).waitFor();
+  // "Replace everything" still works, after a confirmation.
+  await page.goto(`${url}#/settings/backup`);
+  await page.getByLabel("Backup file").setInputFiles(file);
+  page.once("dialog", (d) => d.accept());
+  await page.getByTestId("backup-preview").getByRole("button", { name: "Replace everything here instead" }).click();
   await page.getByText("Restored.", { exact: false }).waitFor();
   await page.goto(`${url}#/recipes`);
   await page.getByTestId("library").getByRole("link", { name: /Chicken and Rice Bowl/ }).waitFor();
@@ -679,6 +688,122 @@ await check("dark mode renders", async () => {
   await page.getByRole("heading", { level: 1, name: "Macrosmith" }).waitFor();
   await page.screenshot({ path: join(outDir, "home-dark.png"), animations: "disabled" });
   await page.emulateMedia({ colorScheme: "light" });
+});
+
+await check("computer: a new Windows-size window starts blank, takes the phone's backup without erasing, and uses the big-screen layout", async () => {
+  const desk = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  const p = await desk.newPage();
+  p.on("pageerror", (e) => errors.push(e.message));
+  try {
+    await p.goto(url);
+    await p.getByTestId("onboarding").waitFor();
+    // The menu is a sidebar on the left, not a bar along the bottom.
+    const nav = await p.locator(".tab-bar").boundingBox();
+    assert.ok(nav && nav.x === 0 && nav.height >= 760 && nav.width < 300, `sidebar box ${JSON.stringify(nav)}`);
+    await p.getByTestId("onboarding-backup").click();
+    await p.getByRole("heading", { level: 1, name: "Backup" }).waitFor();
+    await p.getByLabel("Backup file").setInputFiles(join(outDir, "backup.json"));
+    await p.getByTestId("backup-preview").getByText(/no recipes yet/).waitFor();
+    await p.getByTestId("backup-preview").getByRole("button", { name: "Add to this device" }).click();
+    await p.getByTestId("backup-status").getByText(/came over too/).waitFor();
+    await p.goto(`${url}#/home`);
+    await p.getByRole("button", { name: /Import a recipe/ }).waitFor();
+    assert.equal(await p.getByTestId("onboarding").count(), 0, "no setup again after the backup");
+    // Recipe page: ingredients and steps side by side.
+    await p.goto(`${url}#/recipes/chicken-and-rice-bowl`);
+    await p.getByTestId("cook-steps").waitFor();
+    const ing = await p.getByTestId("cook-ingredients").boundingBox();
+    const steps = await p.getByTestId("cook-steps").boundingBox();
+    assert.ok(ing && steps && ing.x + ing.width <= steps.x && Math.abs(ing.y - steps.y) < 120, `columns ${JSON.stringify({ ing, steps })}`);
+    await p.screenshot({ path: join(outDir, "computer-recipe.png") });
+  } finally {
+    await desk.close();
+  }
+});
+
+await check("computer tools: library search and filters, made it, notes in the package, more nutrition, compare, adjust by hand, drag and drop, import all, shortcuts", async () => {
+  const desk = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  const p = await desk.newPage();
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  try {
+    await p.goto(`${url}?seed=demo`);
+    await p.getByTestId("onboarding").waitFor();
+    for (let i = 0; i < 4 && (await p.getByTestId("onboarding").count()); i++) await p.locator(".onboarding .primary-action").click();
+    await p.getByRole("button", { name: /Import a recipe/ }).waitFor();
+    // Library: search, filter by main protein, sort.
+    await p.goto(`${url}#/recipes`);
+    await p.getByLabel("Search my recipes").fill("taco");
+    await p.getByTestId("library").getByText("1 of 2 recipes").waitFor();
+    await p.getByLabel("Search my recipes").fill("");
+    await p.getByRole("radio", { name: "Beef" }).click();
+    assert.equal(await p.getByTestId("library").locator(".food-row").count(), 1);
+    await p.getByRole("radio", { name: "All" }).click();
+    await p.getByLabel("Sort recipes").selectOption("protein");
+    // Made it + notes.
+    await p.goto(`${url}#/recipes/taco-mac-n-cheese`);
+    await p.getByTestId("made-it").click();
+    await p.getByTestId("made-it").getByText("✓ Made today").waitFor();
+    await p.getByLabel("Your notes").fill("Cook liked this one");
+    await p.getByTestId("cook-summary").click();
+    await p.getByTestId("cook-notes").getByText("Saved.").waitFor();
+    await p.goto(`${url}#/recipes`);
+    await p.getByTestId("library").getByText("made today").waitFor();
+    // More nutrition: vitamins and the macro breakdown.
+    await p.goto(`${url}#/recipes/taco-mac-n-cheese`);
+    await p.getByTestId("more-fold").locator("summary").click();
+    await p.getByTestId("micros").getByText("Potassium").waitFor();
+    await p.getByTestId("macro-breakdown").getByText("Where the macros come from").waitFor();
+    // Compare plans.
+    await p.goto(`${url}#/recipes/taco-mac-n-cheese/compare`);
+    const table = p.getByTestId("compare");
+    for (const h of ["Original", "750 kcal", "850 kcal"]) await table.getByRole("columnheader", { name: new RegExp(h) }).waitFor();
+    await p.screenshot({ path: join(outDir, "computer-compare.png") });
+    // Adjust by hand, save as a copy; the copy opens at exactly those numbers.
+    await p.goto(`${url}#/recipes/taco-mac-n-cheese/adjust/standard-750`);
+    await p.getByTestId("adjust-summary").getByText(/Meets your/).waitFor();
+    await p.getByLabel("Grams of 93% lean ground beef").fill("1000");
+    await p.getByTestId("adjust-summary").getByText(/Misses your/).waitFor();
+    const kcal = (await p.getByTestId("adjust-summary").locator("strong").textContent()).match(/\d+/)[0];
+    await p.getByRole("button", { name: /Save as a new recipe/ }).click();
+    await p.getByRole("heading", { level: 2, name: "Taco Mac N Cheese (my amounts)" }).waitFor();
+    await p.getByTestId("cook-summary").getByText(`${kcal} kcal`).waitFor();
+    // Notes print in the recipe package.
+    await p.goto(`${url}#/recipes/taco-mac-n-cheese`);
+    await p.getByTestId("add-to-list").click();
+    await p.goto(`${url}#/shopping/package`);
+    await p.getByTestId("package-notes").getByText("Cook liked this one").waitFor();
+    // Drag a recipe file onto the window: it opens in the review, with the original text beside it.
+    await p.goto(`${url}#/home`);
+    const text = await readFile(new URL("../fixtures/import/02-web-beef-broccoli.txt", import.meta.url), "utf8");
+    await p.evaluate((t) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([t], "beef-broccoli.txt", { type: "text/plain" }));
+      for (const type of ["dragenter", "dragover", "drop"]) document.body.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }, text);
+    await p.getByRole("heading", { level: 1, name: "Check the Import" }).waitFor();
+    const aside = await p.locator("aside.review-source").boundingBox();
+    assert.ok(aside && aside.x > 700, `original text beside the review ${JSON.stringify(aside)}`);
+    await p.screenshot({ path: join(outDir, "computer-review.png") });
+    // A whole cookbook at once.
+    await p.goto(`${url}#/import`);
+    await p.getByLabel("Recipe file").setInputFiles(new URL("../fixtures/import-files/sample-cookbook.pdf", import.meta.url).pathname);
+    await p.getByRole("heading", { level: 1, name: "Cookbook" }).waitFor({ timeout: 20000 });
+    await p.getByTestId("import-all").click();
+    await p.getByTestId("import-all-status").getByText(/saved to My Recipes/).waitFor({ timeout: 20000 });
+    const status = await p.getByTestId("import-all-status").textContent();
+    console.log(`  import all: ${status}`);
+    // Keyboard shortcuts.
+    await p.goto(`${url}#/home`);
+    await p.keyboard.press("?");
+    await p.getByTestId("shortcuts").waitFor();
+    await p.keyboard.press("Escape");
+    assert.equal(await p.getByTestId("shortcuts").count(), 0);
+    await p.keyboard.press("3");
+    await p.getByRole("heading", { level: 1, name: "My Recipes" }).waitFor();
+  } finally {
+    await desk.close();
+  }
 });
 
 await check("no JavaScript errors", async () => {

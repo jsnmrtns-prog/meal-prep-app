@@ -28,6 +28,21 @@ export interface NutrientsPer100g {
   water: number | null;
 }
 
+/** Extra nutrients, per 100 g, for the optional "More nutrition" page; never used in scaling. */
+export const MICRO_NUTRIENTS = [
+  { key: "cholesterol", label: "Cholesterol", unit: "mg", daily: 300 },
+  { key: "potassium", label: "Potassium", unit: "mg", daily: 4700 },
+  { key: "calcium", label: "Calcium", unit: "mg", daily: 1300 },
+  { key: "iron", label: "Iron", unit: "mg", daily: 18 },
+  { key: "magnesium", label: "Magnesium", unit: "mg", daily: 420 },
+  { key: "zinc", label: "Zinc", unit: "mg", daily: 11 },
+  { key: "vitaminA", label: "Vitamin A", unit: "µg", daily: 900 },
+  { key: "vitaminC", label: "Vitamin C", unit: "mg", daily: 90 },
+  { key: "vitaminD", label: "Vitamin D", unit: "µg", daily: 20 },
+  { key: "vitaminB12", label: "Vitamin B12", unit: "µg", daily: 2.4 },
+] as const;
+export type MicroKey = (typeof MICRO_NUTRIENTS)[number]["key"];
+
 export interface Portion {
   amount: number;
   /** A unit the engine converts exactly (cup, tbsp, oz...), or null for count portions ("1 large"). */
@@ -43,6 +58,8 @@ export interface Food {
   category: string;
   energySource: EnergySource | null;
   per100g: NutrientsPer100g;
+  /** Extra nutrients per 100 g (null = USDA didn't report it). Empty in databases built before 0.14.0. */
+  micros: Partial<Record<MicroKey, number | null>>;
   portions: Portion[];
   /** USDA calorie conversion factors (kcal per g of protein, fat, carbohydrate), when published. */
   calorieFactors: { protein: number; fat: number; carbs: number } | null;
@@ -84,13 +101,18 @@ export class FoodDb {
   readonly version: string;
   readonly citation: string;
   readonly releases: { foundation: string; srLegacy: string; branded?: string };
+  /** True when the database carries the extra nutrients (built by 0.14.0 or later). */
+  readonly hasMicros: boolean;
   private readonly byId = new Map<number, Food>();
   private readonly searchIndex: { food: Food; words: string[] }[] = [];
 
   constructor(file: FoodDbFile) {
     if (file.schema !== 1) throw new FoodDbError(`Unsupported food database schema ${file.schema}`);
-    const keys = file.nutrients.map((n) => n.key).join(",");
+    const layout = file.nutrients.map((n) => n.key);
+    const keys = layout.slice(0, NUTRIENT_KEYS.length).join(",");
     if (keys !== NUTRIENT_KEYS.join(",")) throw new FoodDbError(`Unexpected nutrient layout: ${keys}`);
+    const microAt = MICRO_NUTRIENTS.map((m) => [m.key, layout.indexOf(m.key)] as const).filter(([, i]) => i >= 0);
+    this.hasMicros = microAt.length > 0;
     this.version = file.version;
     this.citation = file.citation;
     this.releases = file.releases;
@@ -109,6 +131,7 @@ export class FoodDb {
         category: file.categories[categoryIdx] ?? "Uncategorized",
         energySource: energyNumber ? (ENERGY_BY_NUMBER[energyNumber] ?? null) : null,
         per100g,
+        micros: Object.fromEntries(microAt.map(([k, i]) => [k, values[i] ?? null])),
         portions: portions.map(([amount, unit, label, grams]) => ({ amount, unit, label, grams })),
         calorieFactors: factors ? { protein: factors[0], fat: factors[1], carbs: factors[2] } : null,
         usableForMacros:

@@ -131,3 +131,22 @@ export function withoutIngredient(text: string, terms: string[], unless: string[
   const result = out.join(" ").trim();
   return result || "Skip this step: it's only for an ingredient you leave out.";
 }
+
+/**
+ * The reverse of the "reduce" part of applyPreferences, for saving a recipe whose
+ * amounts already have your preferences in them (hand-adjusted amounts): a
+ * "light garlic" line is stored at 2× what you typed, so opening the saved copy
+ * (which applies preferences again) shows exactly what you typed. Excluded lines
+ * are already gone and stay gone.
+ */
+export function withoutPreferenceReductions(recipe: Recipe, preferences: IngredientPreference[]): Recipe {
+  return {
+    ...recipe,
+    lines: recipe.lines.map((line) => {
+      const pref = preferences.find((p) => p.mode === "reduce" && preferenceMatches(p, line.name));
+      if (!pref) return line;
+      const keep = pref.keepPercent ?? 50;
+      return { ...line, quantity: { ...line.quantity, amount: line.quantity.amount / (keep / 100) } };
+    }),
+  };
+}

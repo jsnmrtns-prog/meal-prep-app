@@ -23,6 +23,23 @@ export interface RecipeSummary {
   minutes: number | null;
   /** The first sentence or two of the recipe's own description. */
   intro: string | null;
+  /** The main protein as a group for filtering: "Chicken", "Beef", "Turkey", "Pork", "Seafood", "Eggs & dairy", "Plant-based", or null. */
+  proteinGroup: ProteinGroup | null;
+}
+
+export const PROTEIN_GROUPS = ["Chicken", "Beef", "Turkey", "Pork", "Seafood", "Eggs & dairy", "Plant-based"] as const;
+export type ProteinGroup = (typeof PROTEIN_GROUPS)[number];
+
+function proteinGroupOf(protein: string | undefined): ProteinGroup | null {
+  if (!protein) return null;
+  if (/chicken/.test(protein)) return "Chicken";
+  if (/turkey/.test(protein)) return "Turkey";
+  if (/beef|steak/.test(protein)) return "Beef";
+  if (/pork|ham|bacon|sausage|lamb/.test(protein)) return protein === "lamb" ? null : "Pork";
+  if (/salmon|tuna|shrimp|fish/.test(protein)) return "Seafood";
+  if (/egg|protein powder|yogurt|cottage/i.test(protein)) return "Eggs & dairy";
+  if (/lentil|chickpea|beans|tofu|tempeh|seitan|edamame/.test(protein)) return "Plant-based";
+  return null;
 }
 
 import type { Recipe } from "./recipe.ts";
@@ -337,7 +354,7 @@ export function summarizeRecipe(input: SummaryInput): RecipeSummary {
   const source = input.sourceText ?? "";
   const minutes = printedMinutes(source) ?? cookingMinutes(input.steps);
   const intro = source ? introText(source, input.name) : null;
-  return { dish: parts.length ? parts[0]! : null, method, style, minutes, intro };
+  return { dish: parts.length ? parts[0]! : null, method, style, minutes, intro, proteinGroup: proteinGroupOf(protein[0]) };
 }
 
 /** The "how" line: "Stove · Asian-style · about 35 min of cooking". */

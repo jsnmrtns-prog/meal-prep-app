@@ -10,6 +10,9 @@ import {
   revertSavedRecipe,
   updateSavedRecipe,
   upgradeSettings,
+  mergeBackup,
+  MAX_NOTE_LENGTH,
+  type MergeResult,
   upgradeSavedLines,
   type Backup,
   type Recipe,
@@ -112,9 +115,15 @@ export interface UserData {
   duplicateRecipe: (id: string) => Promise<string>;
   revertRecipe: (id: string, versionIndex: number) => Promise<void>;
   toggleFavorite: (id: string) => Promise<void>;
+  /** Sets "last made" or your notes on a saved recipe (not a new version: the recipe itself doesn't change). */
+  markRecipe: (id: string, patch: { lastMadeAt?: string | null; cookNotes?: string | null }) => Promise<void>;
+  /** "Last made" = now for several recipes at once (a shared recipe package). */
+  markMade: (ids: string[]) => Promise<void>;
   exportBackup: () => Backup;
   /** Replaces everything with a checked backup. */
   restoreBackup: (backup: Backup) => Promise<void>;
+  /** Adds a checked backup to this device without erasing anything. */
+  addBackup: (backup: Backup) => Promise<MergeResult>;
 }
 
 const Ctx = createContext<UserData | null>(null);
@@ -176,6 +185,23 @@ export function UserDataProvider({ children }: { children: ReactNode }): ReactEl
         const r = find(id);
         await putRecipe({ ...r, favorite: !r.favorite });
       },
+      markRecipe: async (id, patch) => {
+        const r: SavedRecipe = { ...find(id) };
+        for (const k of ["lastMadeAt", "cookNotes"] as const) {
+          if (!(k in patch)) continue;
+          const v = patch[k];
+          if (v === null || v === undefined || v === "") delete r[k];
+          else r[k] = k === "cookNotes" ? v.slice(0, MAX_NOTE_LENGTH) : v;
+        }
+        await putRecipe(r);
+      },
+      markMade: async (ids) => {
+        const now = new Date().toISOString();
+        const changed = state.recipes.filter((r) => ids.includes(r.id)).map((r) => ({ ...r, lastMadeAt: now }));
+        if (changed.length === 0) return;
+        await write((_kv, rs) => changed.forEach((r) => rs.put(r)));
+        setState((s) => (s ? { ...s, recipes: s.recipes.map((r) => changed.find((c) => c.id === r.id) ?? r).sort(byName) } : s));
+      },
       exportBackup: () => makeBackup(state.settings, state.recipes, new Date()),
       restoreBackup: async (backup) => {
         const settings = upgradeSettings(backup.settings);
@@ -186,13 +212,22 @@ export function UserDataProvider({ children }: { children: ReactNode }): ReactEl
         });
         setState({ settings, recipes: [...backup.recipes].sort(byName) });
       },
+      addBackup: async (backup) => {
+        const m = mergeBackup(state, backup);
+        await write((kv, rs) => {
+          for (const r of m.recipes) rs.put(r);
+          kv.put(m.settings, SETTINGS_KEY);
+        });
+        setState({ settings: m.settings, recipes: [...m.recipes].sort(byName) });
+        return m;
+      },
     };
   }, [state, putRecipe]);
 
   if (error) {
     return (
       <div className="screen">
-        <p className="warning">Couldn't open your saved data on this phone: {error}. Private Browsing can block saving; try opening the app from your Home Screen.</p>
+        <p className="warning">Couldn't open your saved data on this device: {error}. Private Browsing can block saving; try opening the app from your Home Screen.</p>
       </div>
     );
   }

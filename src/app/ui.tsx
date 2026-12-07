@@ -115,3 +115,16 @@ export function go(hash: string): void {
   window.location.hash = hash;
   window.scrollTo(0, 0);
 }
+
+/** True on a big screen (the computer layout, 960 px and wider); updates when the window is resized. */
+export function useWide(): boolean {
+  const q = "(min-width: 960px)";
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const on = () => setWide(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return wide;
+}

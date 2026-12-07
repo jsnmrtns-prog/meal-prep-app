@@ -28,12 +28,14 @@ import {
   type Quantity,
   type RecipeSource,
   type ReviewedLine,
+  type Recipe,
 } from "../engine/index.ts";
 import { bookIdFor, deleteBook, getBook, listBooks, saveBook, type SavedBook } from "./books.ts";
 import { textFromFile } from "./fileText.ts";
-import { getImport, setDraft, setImport } from "./importState.ts";
+import { isIOS } from "./platform.ts";
+import { getImport, onDrop, setDraft, setImport, takeDrop } from "./importState.ts";
 import { useUserData } from "./store.tsx";
-import { BackLink, Field, NumberInput, Section, go, useEngine, type Engine } from "./ui.tsx";
+import { BackLink, Field, NumberInput, Section, go, useEngine, useWide, type Engine } from "./ui.tsx";
 
 // ---------- Import ----------
 
@@ -104,6 +106,18 @@ export function ImportScreen(): ReactElement {
     }
   };
 
+  // A file or text dropped anywhere on the window opens here.
+  useEffect(() => {
+    const take = () => {
+      const d = takeDrop();
+      if (!d) return;
+      if (d.kind === "file") void openFile(d.file);
+      else read(d.text, { kind: "paste" });
+    };
+    take();
+    return onDrop(take);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const pasteClipboard = async () => {
     setError([]);
     try {
@@ -138,7 +152,7 @@ export function ImportScreen(): ReactElement {
         </button>
         <label className={`import-option${progress ? " import-option--busy" : ""}`}>
           <span className="import-option__title">Open a file</span>
-          <span className="import-option__hint">A recipe or a whole cookbook (PDF), Word or text file</span>
+          <span className="import-option__hint">A recipe or a whole cookbook (PDF), Word or text file{isIOS() ? "" : ". Or drag it onto this window."}</span>
           <input type="file" accept=".pdf,.docx,.txt,.text,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-label="Recipe file" disabled={progress !== null} onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) void openFile(f);
@@ -218,7 +232,11 @@ export function BookScreen({ id }: { id: string }): ReactElement {
   const [book, setBook] = useState<SavedBook | null | undefined>(undefined);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string[]>([]);
-  const { recipes } = useUserData();
+  const { recipes, saveRecipe } = useUserData();
+  const { engine } = useEngine();
+  const [bulk, setBulk] = useState<{ done: number; total: number; saved: number; needs: string[]; running: boolean } | null>(null);
+  const stop = useRef(false);
+  useEffect(() => () => { stop.current = true; }, []);
   useEffect(() => {
     void getBook(id).then((b) => setBook(b ?? null)).catch(() => setBook(null));
   }, [id]);
@@ -227,7 +245,7 @@ export function BookScreen({ id }: { id: string }): ReactElement {
     return (
       <>
         <BackLink href="#/import">Import</BackLink>
-        <p className="lead">This cookbook isn't saved on this phone. Open the PDF again from the Import tab.</p>
+        <p className="lead">This cookbook isn't saved on this device. Open the PDF again from the Import tab.</p>
       </>
     );
   }
@@ -238,10 +256,68 @@ export function BookScreen({ id }: { id: string }): ReactElement {
     const problems = startReview(r.text, { kind: "pdf", fileName: book.fileName });
     if (problems.length) setError(problems);
   };
+  const notYet = book.recipes.filter((r) => !imported.has(`${book.fileName}|${r.title.toLowerCase()}`));
+  const importAll = async () => {
+    if (!engine) return;
+    stop.current = false;
+    const taken = new Set(recipes.map((r) => r.id));
+    const needs: string[] = [];
+    let saved = 0;
+    setBulk({ done: 0, total: notYet.length, saved: 0, needs: [], running: true });
+    for (let i = 0; i < notYet.length; i++) {
+      if (stop.current) break;
+      const r = notYet[i]!;
+      // Let the screen update between recipes.
+      await new Promise((res) => setTimeout(res, 0));
+      let draft: Recipe | null = null;
+      try {
+        draft = autoDraft(r.text, r.title, { kind: "pdf", text: r.text, fileName: book.fileName, importedAt: new Date().toISOString() }, engine, (t) => {
+          const nid = recipeIdFor(t, taken);
+          taken.add(nid);
+          return nid;
+        });
+      } catch {
+        draft = null;
+      }
+      if (draft) {
+        try {
+          await saveRecipe(draft, "imported");
+          saved++;
+        } catch {
+          needs.push(r.title);
+        }
+      } else needs.push(r.title);
+      setBulk({ done: i + 1, total: notYet.length, saved, needs: [...needs], running: true });
+    }
+    setBulk((b) => (b ? { ...b, running: false } : b));
+  };
+  const needsYou = new Set(bulk?.needs ?? []);
   return (
     <>
       <BackLink href="#/import">Import</BackLink>
-      <p className="lead">{book.recipes.length} recipes found in {book.pageCount} pages. Tap one to import it.</p>
+      <p className="lead">{book.recipes.length} recipes found in {book.pageCount} pages. Tap one to import it{notYet.length > 1 ? ", or import them all at once" : ""}.</p>
+      {notYet.length > 1 && !bulk && (
+        <>
+          <button className="secondary-action secondary-action--flush" data-testid="import-all" disabled={!engine} onClick={() => void importAll()}>Import all {notYet.length} recipes</button>
+          <p className="footnote footnote--left">Recipes the app reads with no questions are saved straight away. Any that need an answer stay in the list, marked “needs you”, to finish one by one.</p>
+        </>
+      )}
+      {bulk && (
+        <div className={`status status--${bulk.running ? "ok" : bulk.needs.length ? "warn" : "ok"}`} role="status" data-testid="import-all-status">
+          {bulk.running ? (
+            <>
+              <strong>Importing {bulk.done} of {bulk.total}…</strong>
+              <progress max={bulk.total} value={bulk.done} />
+              <button className="link-button" onClick={() => { stop.current = true; }}>Stop</button>
+            </>
+          ) : (
+            <>
+              <strong>{bulk.saved} {bulk.saved === 1 ? "recipe" : "recipes"} saved to My Recipes.</strong>
+              {bulk.needs.length > 0 && <span>{bulk.needs.length} need a few answers; they're marked “needs you” below. Tap one to finish it.</span>}
+            </>
+          )}
+        </div>
+      )}
       <input className="input search" type="search" aria-label="Search recipes" placeholder="Search recipes" value={query} onChange={(e) => setQuery(e.target.value)} />
       {error.length > 0 && <div className="warning-box">{error.map((p) => <p key={p}>{p}</p>)}</div>}
       <div className="card" data-testid="book-recipes">
@@ -253,7 +329,7 @@ export function BookScreen({ id }: { id: string }): ReactElement {
               <span className="row__sub">
                 {r.pages.length > 1 ? `Pages ${r.pages[0]}–${r.pages.at(-1)}` : `Page ${r.pages[0]}`}
                 {r.printed ? ` · book says ${r.printed.kcal} kcal${r.printed.per === "recipe" ? " in total" : " per serving"}` : ""}
-                {imported.has(`${book.fileName}|${r.title.toLowerCase()}`) ? " · ✓ in My Recipes" : ""}
+                {imported.has(`${book.fileName}|${r.title.toLowerCase()}`) ? " · ✓ in My Recipes" : needsYou.has(r.title) ? " · needs you" : ""}
               </span>
             </span>
             <span className="chevron" aria-hidden="true">›</span>
@@ -261,7 +337,7 @@ export function BookScreen({ id }: { id: string }): ReactElement {
         ))}
         {shown.length === 0 && <p className="empty">No recipe matches “{query}”.</p>}
       </div>
-      <p className="footnote">Only the recipe text is kept on this phone, not the PDF.</p>
+      <p className="footnote">Only the recipe text is kept on this device, not the PDF.</p>
       <button className="link-button link-button--danger" onClick={() => void deleteBook(book.id).then(() => go("/import"))}>Remove this cookbook from the list</button>
     </>
   );
@@ -327,6 +403,57 @@ function initialRows(parsed: ParsedRecipe, engine: Engine): Row[] {
 /** Check notes that only describe how the text was tidied; not worth showing on a line that looks right. */
 const QUIET_FLAGS = new Set(["joined_line", "combined", "ocr_fix", "letter_unit", "split_line"]);
 
+/** The recipe a finished review makes (shared by the review screen and "Import all" for a cookbook). */
+function buildDraft(a: { parsed: ParsedRecipe; rows: Row[]; resolved: ReturnType<typeof resolveRow>[]; title: string; servings: number; steps: string[]; source: RecipeSource; id: string }): Recipe {
+  const { parsed, rows, resolved, servings } = a;
+  const cleanSteps = a.steps.map((s) => s.trim()).filter(Boolean);
+  const links = linkSteps(rows.map((r) => ({ name: r.parsed.name, group: r.parsed.group })), cleanSteps);
+  const lines: ReviewedLine[] = rows.flatMap((r, i) => {
+    const res = resolved[i]!;
+    if (r.choice === "out" || !res.food || !res.quantity) return [];
+    // Only notes that say something about the amount or food are kept; how the text was tidied isn't.
+    const notes = [...r.parsed.flags.filter((f) => !QUIET_FLAGS.has(f.code)).map((f) => f.message), ...(res.q?.assumed && !r.override ? [res.q.assumed] : []), ...(approximateNote(r.parsed.name) ? [approximateNote(r.parsed.name)!] : [])];
+    return [{
+      name: r.parsed.name,
+      food: res.food,
+      quantity: res.quantity,
+      state: guessState(res.food, r.parsed.name),
+      role: guessRole(res.food, r.parsed.name),
+      optional: r.parsed.optional,
+      group: r.parsed.group,
+      usedInSteps: links[i]!.steps,
+      ...(links[i]!.inferred ? { stepsInferred: true } : {}),
+      confirmed: notes,
+    }];
+  });
+  const draft = recipeFromImport({ id: a.id, title: a.title, servings, lines, steps: cleanSteps, notes: parsed.notes, source: a.source });
+  // What the recipe says about itself, shown next to the app's numbers on the report.
+  const pr = parsed.printed;
+  if (pr && pr.protein !== null && pr.carbs !== null && pr.fat !== null) {
+    const div = pr.per === "recipe" ? servings : 1;
+    draft.printedPerServing = { kcal: Math.round(pr.kcal / div), protein: Math.round((pr.protein / div) * 10) / 10, carbs: Math.round((pr.carbs / div) * 10) / 10, fat: Math.round((pr.fat / div) * 10) / 10 };
+  }
+  return draft;
+}
+
+/**
+ * Reads a cookbook recipe and builds it the way the review would, without asking.
+ * Returns null when any line needs you (or the name, servings or steps are missing).
+ */
+function autoDraft(text: string, fallbackTitle: string, source: RecipeSource, engine: Engine, id: (title: string) => string): Recipe | null {
+  const parsed = parseRecipeText(text);
+  if (parsed.ingredients.length === 0 || parsed.steps.length === 0) return null;
+  const servings = parsed.servings;
+  if (!(servings !== null && Number.isInteger(servings) && servings >= 1)) return null;
+  const rows = initialRows(parsed, engine);
+  const resolved = rows.map((r) => resolveRow(r, engine));
+  const done = rows.every((r, i) => (r.choice === "out" ? r.confirmed : r.confirmed && !!resolved[i]!.food && !!resolved[i]!.quantity));
+  if (!done || rows.every((r) => r.choice === "out")) return null;
+  const title = (parsed.title ?? fallbackTitle).trim() || fallbackTitle;
+  const draft = buildDraft({ parsed, rows, resolved, title, servings, steps: parsed.steps, source, id: id(title) });
+  return recipeProblems(draft).length === 0 && draft.lines.length > 0 ? draft : null;
+}
+
 export function ImportReviewScreen(): ReactElement {
   const session = useMemo(() => getImport(), []);
   const { engine, error } = useEngine();
@@ -373,34 +500,8 @@ function Review({ parsed, source, engine }: { parsed: ParsedRecipe; source: Reci
   if (needIdx.length > 0) blockers.push(`${needIdx.length} ${needIdx.length === 1 ? "line needs" : "lines need"} you above.`);
 
   const finish = async () => {
-    const cleanSteps = steps.map((s) => s.trim()).filter(Boolean);
-    const links = linkSteps(rows.map((r) => ({ name: r.parsed.name, group: r.parsed.group })), cleanSteps);
-    const lines: ReviewedLine[] = rows.flatMap((r, i) => {
-      const res = resolved[i]!;
-      if (r.choice === "out" || !res.food || !res.quantity) return [];
-      // Only notes that say something about the amount or food are kept; how the text was tidied isn't.
-      const notes = [...r.parsed.flags.filter((f) => !QUIET_FLAGS.has(f.code)).map((f) => f.message), ...(res.q?.assumed && !r.override ? [res.q.assumed] : []), ...(approximateNote(r.parsed.name) ? [approximateNote(r.parsed.name)!] : [])];
-      return [{
-        name: r.parsed.name,
-        food: res.food,
-        quantity: res.quantity,
-        state: guessState(res.food, r.parsed.name),
-        role: guessRole(res.food, r.parsed.name),
-        optional: r.parsed.optional,
-        group: r.parsed.group,
-        usedInSteps: links[i]!.steps,
-        ...(links[i]!.inferred ? { stepsInferred: true } : {}),
-        confirmed: notes,
-      }];
-    });
     const id = duplicate && !keepBoth ? duplicate.id : recipeIdFor(title.trim(), new Set(recipes.map((r) => r.id)));
-    const draft = recipeFromImport({ id, title: title.trim(), servings: servings!, lines, steps: cleanSteps, notes: parsed.notes, source });
-    // What the recipe says about itself, shown next to the app's numbers on the report.
-    const pr = parsed.printed;
-    if (pr && pr.protein !== null && pr.carbs !== null && pr.fat !== null) {
-      const div = pr.per === "recipe" ? servings! : 1;
-      draft.printedPerServing = { kcal: Math.round(pr.kcal / div), protein: Math.round((pr.protein / div) * 10) / 10, carbs: Math.round((pr.carbs / div) * 10) / 10, fat: Math.round((pr.fat / div) * 10) / 10 };
-    }
+    const draft = buildDraft({ parsed, rows, resolved, title: title.trim(), servings: servings!, steps, source, id });
     // Everything checked: save it straight away and open the recipe. Only a recipe
     // that still has a problem goes to the editor to finish.
     if (recipeProblems(draft).length === 0 && draft.lines.length > 0) {
@@ -421,8 +522,10 @@ function Review({ parsed, source, engine }: { parsed: ParsedRecipe; source: Reci
     go("/recipes/new");
   };
 
+  const wide = useWide();
   return (
-    <>
+    <div className={wide ? "review-layout" : undefined}>
+    <div className="review-layout__main">
       <BackLink href="#/import">Import</BackLink>
       <p className="lead">{needIdx.length === 0 ? "Everything was read. Glance over it and save." : `${needIdx.length} ${needIdx.length === 1 ? "line needs" : "lines need"} you. The rest look right.`}</p>
       {parsed.flags.length > 0 && <FlagList flags={parsed.flags} testId="recipe-flags" />}
@@ -499,16 +602,25 @@ function Review({ parsed, source, engine }: { parsed: ParsedRecipe; source: Reci
         )}
       </section>
 
-      <details className="more more--section" data-testid="original-text">
-        <summary>Original recipe text</summary>
-        <pre className="prompt">{source.text}</pre>
-      </details>
+      {!wide && (
+        <details className="more more--section" data-testid="original-text">
+          <summary>Original recipe text</summary>
+          <pre className="prompt">{source.text}</pre>
+        </details>
+      )}
 
       {blockers.length > 0 && <div className="warning-box" data-testid="review-blockers">{blockers.map((b) => <p key={b}>{b}</p>)}</div>}
       {saveError && <p className="warning">Couldn't save: {saveError}</p>}
       <button className="primary-action" disabled={blockers.length > 0 || saving} onClick={() => void finish()}>{saving ? "Saving…" : "Save recipe"}</button>
       <p className="footnote">Saves it to My Recipes and opens it. You can edit it any time.</p>
-    </>
+    </div>
+    {wide && (
+      <aside className="review-source" data-testid="original-text">
+        <h2 className="section__title">Original recipe text</h2>
+        <pre className="prompt review-source__text">{source.text}</pre>
+      </aside>
+    )}
+    </div>
   );
 }
 

@@ -7,7 +7,9 @@ import { loadFoodDb } from "./foodData.ts";
 import { BookScreen, ImportReviewScreen, ImportScreen } from "./ImportScreens.tsx";
 import { RecipeEditorScreen } from "./RecipeEditor.tsx";
 import { PackageScreen, ShoppingScreen } from "./ShoppingScreen.tsx";
-import { RecipeLibrary, RecipeReportScreen, RecipeVersionsScreen } from "./RecipeReport.tsx";
+import { RecipeReportScreen, RecipeVersionsScreen } from "./RecipeReport.tsx";
+import { RecipeLibrary } from "./Library.tsx";
+import { AdjustScreen, CompareScreen } from "./RecipeExtras.tsx";
 import {
   ALLERGEN_LABEL,
   AllergiesScreen,
@@ -22,8 +24,13 @@ import {
   SettingsMenu,
 } from "./SettingsScreens.tsx";
 import { UserDataProvider, useUserData } from "./store.tsx";
+import { dropForImport } from "./importState.ts";
+import { isTyping } from "./Library.tsx";
 import { Empty, Field, LinkRow, NumberInput, Row, Section, go } from "./ui.tsx";
 import {
+  canInstall,
+  installApp,
+  onInstallChange,
   formatBytes,
   getStorageStatus,
   isIOS,
@@ -50,6 +57,8 @@ type Screen =
   | { kind: "recipe"; id: string; presetId: string | null }
   | { kind: "recipe-edit"; id: string | null }
   | { kind: "recipe-versions"; id: string }
+  | { kind: "recipe-compare"; id: string }
+  | { kind: "recipe-adjust"; id: string; presetId: string | null }
   | { kind: "import-review" }
   | { kind: "book"; id: string }
   | { kind: "package" }
@@ -73,7 +82,7 @@ const SETTINGS_PAGES: Record<string, string> = {
 
 export function routeFromHash(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").map((p) => decodeURIComponent(p));
-  const [a = "", b, c] = parts;
+  const [a = "", b, c, d] = parts;
   if (a === "foods") {
     const id = Number(b);
     return { tab: "settings", screen: b && Number.isInteger(id) ? { kind: "food", fdcId: id } : { kind: "foods" } };
@@ -85,6 +94,8 @@ export function routeFromHash(hash: string): Route {
     if (b === "new") return { tab: "recipes", screen: { kind: "recipe-edit", id: null } };
     if (c === "edit") return { tab: "recipes", screen: { kind: "recipe-edit", id: b } };
     if (c === "versions") return { tab: "recipes", screen: { kind: "recipe-versions", id: b } };
+    if (c === "compare") return { tab: "recipes", screen: { kind: "recipe-compare", id: b } };
+    if (c === "adjust") return { tab: "recipes", screen: { kind: "recipe-adjust", id: b, presetId: d ?? null } };
     return { tab: "recipes", screen: { kind: "recipe", id: b, presetId: c ?? null } };
   }
   if (a === "settings" && b && b in SETTINGS_PAGES) return { tab: "settings", screen: { kind: "settings", page: b, id: c ?? null } };
@@ -99,6 +110,8 @@ function titleFor(route: Route): string {
     case "recipe": return "Recipe";
     case "recipe-edit": return s.id ? "Edit Recipe" : "New Recipe";
     case "recipe-versions": return "Versions";
+    case "recipe-compare": return "Compare Plans";
+    case "recipe-adjust": return "Adjust Amounts";
     case "import-review": return "Check the Import";
     case "book": return "Cookbook";
     case "package": return "Recipe Package";
@@ -143,7 +156,9 @@ function Shell(): ReactElement {
         </button>
       )}
       <InstallHint />
-      <main className="screen" aria-labelledby="screen-title">
+      <DropZone />
+      <Shortcuts />
+      <main className={`screen screen--${s.kind === "tab" ? tab : s.kind === "settings" ? "settings-page" : s.kind}`} aria-labelledby="screen-title">
         <h1 id="screen-title" className={`large-title${route.tab === "home" && route.screen.kind === "tab" ? " large-title--brand" : ""}`}>
           {titleFor(route)}
         </h1>
@@ -152,6 +167,8 @@ function Shell(): ReactElement {
         {s.kind === "recipe" && <RecipeReportScreen key={key} id={s.id} presetId={s.presetId} />}
         {s.kind === "recipe-edit" && <RecipeEditorScreen key={key} id={s.id} />}
         {s.kind === "recipe-versions" && <RecipeVersionsScreen key={key} id={s.id} />}
+        {s.kind === "recipe-compare" && <CompareScreen key={key} id={s.id} />}
+        {s.kind === "recipe-adjust" && <AdjustScreen key={key} id={s.id} presetId={s.presetId} />}
         {s.kind === "import-review" && <ImportReviewScreen key={key} />}
         {s.kind === "book" && <BookScreen key={key} id={s.id} />}
         {s.kind === "package" && <PackageScreen key={key} />}
@@ -163,6 +180,7 @@ function Shell(): ReactElement {
         {s.kind === "tab" && tab === "settings" && <SettingsScreen />}
       </main>
       <nav className="tab-bar" aria-label="Main">
+        <a className="tab-bar__brand" href="#/home">Macrosmith</a>
         {TABS.map(({ id, label, Icon }) => (
           <a
             key={id}
@@ -174,6 +192,8 @@ function Shell(): ReactElement {
             <span>{label}</span>
           </a>
         ))}
+        <InstallButton />
+        {!isIOS() && <button className="tab-bar__keys" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))}>Keyboard shortcuts <kbd>?</kbd></button>}
       </nav>
     </div>
   );
@@ -191,6 +211,123 @@ function SettingsPage({ page, id }: { page: string; id: string | null }): ReactE
     case "guide": return <GuideScreen />;
     default: return <SettingsMenu />;
   }
+}
+
+const SHORTCUTS: { keys: string; what: string }[] = [
+  { keys: "1 – 5", what: "Home, Import, My Recipes, Shopping, Settings" },
+  { keys: "I", what: "Import a recipe" },
+  { keys: "N", what: "Type in a new recipe" },
+  { keys: "/", what: "Search My Recipes" },
+  { keys: "P", what: "Print this page" },
+  { keys: "Esc", what: "Close this box" },
+  { keys: "?", what: "Show these shortcuts" },
+];
+
+/** Keyboard shortcuts on a computer. They never fire while you're typing in a box. */
+function Shortcuts(): ReactElement | null {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (isIOS()) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") return setOpen(false);
+      if (isTyping(e)) return;
+      const k = e.key.toLowerCase();
+      const tab = ["1", "2", "3", "4", "5"].indexOf(k);
+      if (tab >= 0) return go(`/${TABS[tab]!.id}`);
+      if (k === "i") return go("/import");
+      if (k === "n") return go("/recipes/new");
+      if (k === "p") return window.print();
+      if (k === "?") return setOpen((o) => !o);
+      if (k === "/" && !window.location.hash.startsWith("#/recipes")) {
+        go("/recipes");
+        setTimeout(() => document.querySelector<HTMLInputElement>('input[aria-label="Search my recipes"]')?.focus(), 50);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  if (!open) return null;
+  return (
+    <div className="dialog-backdrop" onClick={() => setOpen(false)}>
+      <div className="dialog card" role="dialog" aria-label="Keyboard shortcuts" data-testid="shortcuts" onClick={(e) => e.stopPropagation()}>
+        <h2 className="food-title">Keyboard shortcuts</h2>
+        {SHORTCUTS.map((s) => <div key={s.keys} className="row"><span className="row__label">{s.what}</span><span className="row__value"><kbd>{s.keys}</kbd></span></div>)}
+        <button className="primary-action primary-action--inline" onClick={() => setOpen(false)}>Close</button>
+      </div>
+    </div>
+  );
+}
+
+/** Drag a recipe file (or text from a web page) anywhere onto the window to import it. */
+function DropZone(): ReactElement | null {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    let depth = 0;
+    const wanted = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].some((t) => t === "Files" || t === "text/plain");
+    const enter = (e: DragEvent) => {
+      if (!wanted(e)) return;
+      depth++;
+      setOver(true);
+    };
+    const leave = () => {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setOver(false);
+    };
+    const overFn = (e: DragEvent) => {
+      if (!wanted(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    };
+    const drop = (e: DragEvent) => {
+      depth = 0;
+      setOver(false);
+      // Dropping into a text box types the text there, as usual.
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT") && !e.dataTransfer?.files.length) return;
+      if (!e.dataTransfer) return;
+      e.preventDefault();
+      const file = e.dataTransfer.files[0];
+      const text = e.dataTransfer.getData("text/plain");
+      if (file && /\.(?:pdf|docx|txt|text)$/i.test(file.name)) {
+        dropForImport({ kind: "file", file });
+        go("/import");
+      } else if (!file && text.trim().length > 20) {
+        dropForImport({ kind: "text", text });
+        go("/import");
+      }
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", overFn);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", overFn);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
+  if (!over) return null;
+  return (
+    <div className="drop-zone" aria-hidden="true">
+      <div className="drop-zone__box">
+        <strong>Drop to import</strong>
+        <span>A recipe PDF, Word or text file, a whole cookbook, or text from a web page</span>
+      </div>
+    </div>
+  );
+}
+
+/** On a computer, Chrome and Edge can install the app in its own window; this button opens their install box. */
+function InstallButton(): ReactElement | null {
+  const [, refresh] = useState(0);
+  useEffect(() => onInstallChange(() => refresh((n) => n + 1)), []);
+  if (!canInstall() || isStandalone()) return null;
+  return (
+    <button className="tab-bar__install" onClick={() => void installApp()}>
+      Install on this computer
+    </button>
+  );
 }
 
 function InstallHint(): ReactElement | null {
@@ -213,7 +350,7 @@ function HomeScreen(): ReactElement {
   if (!settings.onboarded) return <Onboarding />;
   const recent = [...recipes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 3);
   return (
-    <>
+    <div className="home">
       <button className="primary-action" onClick={() => go("/import")}>
         <ImportIcon />
         Import a recipe
@@ -232,7 +369,7 @@ function HomeScreen(): ReactElement {
           ? <Empty>Add recipes from their page to build one list for the week.</Empty>
           : <LinkRow href="#/shopping" label={<>{settings.shopping!.entries.length} {settings.shopping!.entries.length === 1 ? "recipe" : "recipes"} on your list<span className="row__sub">Tap to see what to buy</span></>} />}
       </Section>
-    </>
+    </div>
   );
 }
 
@@ -264,8 +401,9 @@ function Onboarding(): ReactElement {
         <>
           <h2 className="food-title">Welcome to Macrosmith</h2>
           <p className="lead">This app scales your meal-prep recipes to your calories and protein, checks every number against USDA data, and makes your shopping list.</p>
-          <p className="lead">Everything you enter stays on this phone. Nothing is sent anywhere, and there's no account.</p>
+          <p className="lead">Everything you enter stays on this device. Nothing is sent anywhere, and there's no account.</p>
           <button className="primary-action" onClick={() => setStep(1)}>Next</button>
+          <button className="secondary-action" data-testid="onboarding-backup" onClick={() => go("/settings/backup")}>I have a backup from my phone or another device</button>
         </>
       )}
       {step === 1 && (
@@ -339,9 +477,10 @@ function SettingsScreen(): ReactElement {
 
   return (
     <>
+      <div className="settings-grid">
       <SettingsMenu />
       <Section title="This device">
-        <Row label="Opened from" value={isStandalone() ? "Home Screen" : "Browser tab"} testId="opened-from" />
+        <Row label="Opened from" value={isStandalone() ? (isIOS() ? "Home Screen" : "Installed app") : "Browser tab"} testId="opened-from" />
         <Row label="Storage protection" value={persistedLabel} testId="storage-protection" />
         <Row label="Storage used" value={formatBytes(storage?.usageBytes ?? null)} />
         {storage?.persisted !== true && (
@@ -357,6 +496,7 @@ function SettingsScreen(): ReactElement {
         <Row label="Build" value={__BUILD_ID__} small />
         <Row label="Built" value={new Date(__BUILT_AT__).toLocaleString()} />
       </Section>
+      </div>
     </>
   );
 }

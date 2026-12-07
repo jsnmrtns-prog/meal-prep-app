@@ -28,6 +28,7 @@ export function GuideScreen(): ReactElement {
       <p className="lead">Five steps from a recipe to meals in containers.</p>
       <div className="card"><Guide /></div>
       <p className="footnote">Your meal plans, allergies and package sizes are all in Settings.</p>
+      <p className="footnote">On a computer: open the same link in Chrome or Edge. To bring your recipes over, go to Settings → Backup on your phone, save a backup, send it to yourself, then open it under Settings → Backup on the computer. Nothing on either device is erased.</p>
     </>
   );
 }

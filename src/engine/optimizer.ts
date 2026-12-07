@@ -378,6 +378,11 @@ function roundedEach(q: Quantity, baseAmount: number, b: LeverBounds, up: boolea
 
 const isCount = (line: IngredientLine) => line.quantity.kind === "count";
 
+/** How per-meal macros compare with a preset's targets (used by the plans and by hand-adjusted amounts). */
+export function checkTargets(perMeal: Macros, preset: MacroPreset): TargetResult[] {
+  return targetResults(perMeal, preset);
+}
+
 function targetResults(perMeal: Macros, preset: MacroPreset): TargetResult[] {
   const rows: TargetResult[] = [];
   const add = (key: MacroKey, label: string, range: TargetRange | null) => {

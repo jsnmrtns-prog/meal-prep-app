@@ -173,14 +173,14 @@ export async function packagePdf(title: string, blocks: Block[], lib?: PdfLib): 
  * files, it downloads instead. The file must already be built: iPhone only
  * opens the share sheet straight from a tap, with no waiting in between.
  */
-export async function sharePdf(file: File): Promise<"shared" | "downloaded"> {
+export async function sharePdf(file: File): Promise<"shared" | "downloaded" | "cancelled"> {
   try {
     if (navigator.canShare?.({ files: [file] })) {
       await navigator.share({ files: [file], title: file.name.replace(/\.pdf$/i, "") });
       return "shared";
     }
   } catch (e) {
-    if (e instanceof DOMException && e.name === "AbortError") return "shared";
+    if (e instanceof DOMException && e.name === "AbortError") return "cancelled";
   }
   const url = URL.createObjectURL(file);
   const a = document.createElement("a");

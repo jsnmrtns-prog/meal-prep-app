@@ -62,3 +62,44 @@ export function formatBytes(bytes: number | null): string {
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
+
+// ---------- installing on a computer (Chrome and Edge) ----------
+
+interface InstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
+let installEvent: InstallPromptEvent | null = null;
+const installListeners = new Set<() => void>();
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault(); // show our own button instead of the browser's small icon only
+    installEvent = e as InstallPromptEvent;
+    installListeners.forEach((f) => f());
+  });
+  window.addEventListener("appinstalled", () => {
+    installEvent = null;
+    installListeners.forEach((f) => f());
+  });
+}
+
+/** True when Chrome or Edge offers to install the app on this computer. */
+export function canInstall(): boolean {
+  return installEvent !== null;
+}
+
+export function onInstallChange(f: () => void): () => void {
+  installListeners.add(f);
+  return () => installListeners.delete(f);
+}
+
+/** Opens the browser's own "Install Macrosmith?" box. */
+export async function installApp(): Promise<void> {
+  const e = installEvent;
+  if (!e) return;
+  await e.prompt();
+  await e.userChoice.catch(() => null);
+  installEvent = null;
+  installListeners.forEach((f) => f());
+}

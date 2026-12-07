@@ -20,6 +20,7 @@ import {
   type PackageEntry,
   type Settings,
 } from "../engine/index.ts";
+import { isIOS } from "./platform.ts";
 import { useUserData } from "./store.tsx";
 import { BackLink, Field, LinkRow, NumberInput, Section, go } from "./ui.tsx";
 
@@ -58,7 +59,7 @@ function SaveBar({ disabled, onSave, saved, problems = [] }: { disabled: boolean
     <>
       {problems.length > 0 && <div className="warning-box">{problems.map((p) => <p key={p}>{p}</p>)}</div>}
       <button className="primary-action" disabled={disabled || problems.length > 0} onClick={onSave}>Save</button>
-      {saved && <p className="footnote" role="status">Saved on this phone.</p>}
+      {saved && <p className="footnote" role="status">Saved on this device.</p>}
     </>
   );
 }
@@ -85,7 +86,7 @@ export function SettingsMenu(): ReactElement {
         <LinkRow href="#/settings/packages" label="Package sizes" value={`${checked} of ${settings.packages.length} checked`} />
       </Section>
       <Section title="Your data">
-        <LinkRow href="#/settings/backup" label="Backup and restore" value={`${recipes.length} recipes`} />
+        <LinkRow href="#/settings/backup" label="Backup and move to another device" value={`${recipes.length} recipes`} />
       </Section>
     </>
   );
@@ -506,18 +507,18 @@ export function LabelFoodEditorScreen({ id }: { id: string | null }): ReactEleme
 // ---------- backup ----------
 
 export function BackupScreen(): ReactElement {
-  const { exportBackup, restoreBackup, recipes } = useUserData();
+  const { exportBackup, restoreBackup, addBackup, recipes } = useUserData();
   const [status, setStatus] = useState<string | null>(null);
   const [pending, setPending] = useState<Backup | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
 
   const exportNow = async () => {
     const backup = exportBackup();
-    const name = `meal-prep-backup-${backup.exportedAt.slice(0, 10)}.json`;
+    const name = `macrosmith-backup-${backup.exportedAt.slice(0, 10)}.json`;
     const blob = new Blob([JSON.stringify(backup, null, 1)], { type: "application/json" });
     const file = new File([blob], name, { type: "application/json" });
-    // On iPhone the share sheet offers "Save to Files"; elsewhere the file downloads.
-    if (navigator.canShare?.({ files: [file] })) {
+    // On iPhone the share sheet offers AirDrop, Mail and "Save to Files"; on a computer the file downloads.
+    if (isIOS() && navigator.canShare?.({ files: [file] })) {
       try {
         await navigator.share({ files: [file], title: "Macrosmith backup" });
         setStatus("Backup shared. Keep it somewhere safe, such as Files or iCloud Drive.");
@@ -532,7 +533,7 @@ export function BackupScreen(): ReactElement {
     a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    setStatus(`Backup saved as ${name}.`);
+    setStatus(`Backup saved as ${name} (in your Downloads folder).`);
   };
 
   const readFile = async (f: File) => {
@@ -551,13 +552,27 @@ export function BackupScreen(): ReactElement {
     else setProblems(check.problems.slice(0, 12));
   };
 
+  const add = async (b: Backup) => {
+    const m = await addBackup(b);
+    setPending(null);
+    const parts = [
+      m.added ? `${m.added} ${m.added === 1 ? "recipe" : "recipes"} added` : null,
+      m.updated ? `${m.updated} updated to the newer copy` : null,
+      m.unchanged ? `${m.unchanged} already here` : null,
+      m.presetsAdded ? `${m.presetsAdded} ${m.presetsAdded === 1 ? "preset" : "presets"} added` : null,
+      m.labelFoodsAdded ? `${m.labelFoodsAdded} label ${m.labelFoodsAdded === 1 ? "food" : "foods"} added` : null,
+    ].filter(Boolean);
+    setStatus(`Done: ${parts.join(", ") || "nothing new"}.${m.tookSettings ? " Your presets, preferences and shopping list came over too." : ""} Nothing was erased.`);
+  };
+
   return (
     <>
       <BackLink href="#/settings">Settings</BackLink>
-      <Section title="Back up" footnote="A backup is one file with your settings, presets, label foods and every recipe with its versions. Nothing is uploaded anywhere.">
-        <button className="row-button" onClick={() => void exportNow()}>Export a backup ({recipes.length} recipes)</button>
+      <p className="lead">Use a backup to keep your recipes safe, or to move them between your phone and your computer.</p>
+      <Section title="Save a backup" footnote="One file with your recipes (and their versions), presets, preferences, label foods and shopping list. Nothing is uploaded anywhere.">
+        <button className="row-button" onClick={() => void exportNow()}>Save a backup ({recipes.length} {recipes.length === 1 ? "recipe" : "recipes"})</button>
       </Section>
-      <Section title="Restore" footnote="Restoring replaces everything on this phone with the backup. The file is checked first; a damaged file is never half-loaded.">
+      <Section title="Open a backup" footnote="The file is checked first, and a damaged file is never half-loaded. Opening a backup adds to this device and erases nothing.">
         <label className="row-button file-button">
           Choose a backup file
           <input type="file" accept="application/json,.json" aria-label="Backup file" onChange={(e) => {
@@ -567,18 +582,25 @@ export function BackupScreen(): ReactElement {
           }} />
         </label>
       </Section>
-      {problems.length > 0 && <div className="warning-box" data-testid="backup-problems"><p><strong>Can't restore this file:</strong></p>{problems.map((p) => <p key={p}>{p}</p>)}</div>}
+      {problems.length > 0 && <div className="warning-box" data-testid="backup-problems"><p><strong>Can't open this file:</strong></p>{problems.map((p) => <p key={p}>{p}</p>)}</div>}
       {pending && (
         <div className="status status--ok" data-testid="backup-preview">
           <strong>Backup from {new Date(pending.exportedAt).toLocaleString()}</strong>
           <span>{pending.recipes.length} recipes · {pending.settings.presets.length} presets · {pending.settings.labelFoods.length} label foods</span>
-          <button className="link-button" onClick={() => void restoreBackup(pending).then(() => {
-            setPending(null);
-            setStatus("Restored. Your recipes and settings now match the backup.");
-          })}>Replace everything with this backup</button>
+          <span>{recipes.length === 0
+            ? "This device has no recipes yet, so it will also take the backup's presets, preferences and shopping list."
+            : "Recipes you have here stay. If a recipe is in both places, the newer edit is kept and the other one is saved under Versions."}</span>
+          <button className="primary-action primary-action--inline" onClick={() => void add(pending)}>Add to this device</button>
+          <button className="link-button link-button--quiet" onClick={() => {
+            if (!window.confirm("Replace everything on this device with the backup? Recipes that are only on this device will be deleted.")) return;
+            void restoreBackup(pending).then(() => {
+              setPending(null);
+              setStatus("Restored. Your recipes and settings now match the backup.");
+            });
+          }}>Replace everything here instead</button>
         </div>
       )}
-      {status && <p className="lead" role="status">{status}</p>}
+      {status && <p className="lead" role="status" data-testid="backup-status">{status}</p>}
     </>
   );
 }

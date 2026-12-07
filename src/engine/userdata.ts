@@ -58,7 +58,14 @@ export interface SavedRecipe {
   favorite: boolean;
   /** Earlier versions, newest first. */
   versions: RecipeVersion[];
+  /** When it was last made (set by "Made it" or by sharing a recipe package with it). ISO time. */
+  lastMadeAt?: string;
+  /** Your own notes ("cook liked this one", "double the hot sauce"); shown on the recipe and printed in the package. */
+  cookNotes?: string;
 }
+
+/** Longest note kept, so a pasted essay can't bloat a backup. */
+export const MAX_NOTE_LENGTH = 2000;
 
 export interface Backup {
   app: "meal-prep-app";
@@ -315,6 +322,8 @@ export function checkBackup(data: unknown): BackupCheck {
       if (ids.has(r.id)) problems.push(`Two recipes share the ID "${r.id}"`);
       ids.add(r.id);
       if (r.recipe.id !== r.id) problems.push(`Saved recipe ${i + 1}: ID doesn't match its recipe`);
+      if (r.lastMadeAt !== undefined && !(isStr(r.lastMadeAt) && !Number.isNaN(Date.parse(r.lastMadeAt)))) problems.push(`Saved recipe ${i + 1}: "last made" date is damaged`);
+      if (r.cookNotes !== undefined && !(isStr(r.cookNotes) && r.cookNotes.length <= MAX_NOTE_LENGTH)) problems.push(`Saved recipe ${i + 1}: notes are damaged or too long`);
       problems.push(...recipeProblems(r.recipe, `Saved recipe ${i + 1}`));
       r.versions.forEach((v: unknown, j: number) => {
         if (!isObj(v) || !isStr(v.savedAt)) problems.push(`Saved recipe ${i + 1}, version ${j + 1} is damaged`);
@@ -367,4 +376,85 @@ export function upgradeSettings(s: Settings): Settings {
     if (b && OLD_DEFAULTS.some((o) => o.min === b.min && o.max === b.max)) bounds[lever] = { ...DEFAULT_BOUNDS[lever] };
   }
   return { ...s, presets, bounds, packages: withSeedPackages(s.packages) };
+}
+
+// ---------- adding a backup without erasing ----------
+
+export interface MergeResult {
+  settings: Settings;
+  recipes: SavedRecipe[];
+  /** Plain counts for the "what happened" message. */
+  added: number;
+  updated: number;
+  unchanged: number;
+  /** True when this device had no recipes, so it took the backup's settings too. */
+  tookSettings: boolean;
+  presetsAdded: number;
+  labelFoodsAdded: number;
+}
+
+/**
+ * Adds a backup to what's already on this device, erasing nothing.
+ * - A recipe only in the backup is added.
+ * - A recipe on both: the newer one is kept, and the older one is kept in its
+ *   versions (so "Versions" can bring it back). Identical recipes are left alone.
+ * - Settings: a device with no recipes yet (a new computer) takes the backup's
+ *   settings, presets and shopping list. Otherwise this device keeps its own
+ *   settings and only gains presets and label foods it doesn't have.
+ */
+export function mergeBackup(current: { settings: Settings; recipes: SavedRecipe[] }, backup: Backup): MergeResult {
+  const byId = new Map(current.recipes.map((r) => [r.id, r]));
+  let added = 0;
+  let updated = 0;
+  let unchanged = 0;
+  for (const incoming of backup.recipes) {
+    const local = byId.get(incoming.id);
+    if (!local) {
+      byId.set(incoming.id, clone(incoming));
+      added++;
+      continue;
+    }
+    const lastMadeAt = [local.lastMadeAt, incoming.lastMadeAt].filter((x): x is string => !!x).sort().at(-1);
+    const extras = (newer: SavedRecipe, older: SavedRecipe) => ({
+      ...(lastMadeAt ? { lastMadeAt } : {}),
+      ...((newer.cookNotes || older.cookNotes) ? { cookNotes: newer.cookNotes || older.cookNotes } : {}),
+    });
+    if (JSON.stringify(local.recipe) === JSON.stringify(incoming.recipe)) {
+      unchanged++;
+      const [n, o] = incoming.updatedAt > local.updatedAt ? [incoming, local] : [local, incoming];
+      byId.set(local.id, { ...local, favorite: local.favorite || incoming.favorite, ...extras(n, o) });
+      continue;
+    }
+    const [newer, older] = incoming.updatedAt > local.updatedAt ? [incoming, local] : [local, incoming];
+    const seen = new Set<string>([JSON.stringify(newer.recipe)]);
+    const versions: RecipeVersion[] = [];
+    for (const v of [{ savedAt: older.updatedAt, recipe: older.recipe }, ...newer.versions, ...older.versions]) {
+      const k = JSON.stringify(v.recipe);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      versions.push(clone(v));
+    }
+    versions.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    byId.set(local.id, { ...clone(newer), ...extras(newer, older), favorite: local.favorite || incoming.favorite, createdAt: local.createdAt < incoming.createdAt ? local.createdAt : incoming.createdAt, versions: versions.slice(0, MAX_VERSIONS) });
+    if (newer === incoming) updated++;
+    else unchanged++;
+  }
+  const recipes = [...byId.values()];
+
+  const tookSettings = current.recipes.length === 0;
+  if (tookSettings) {
+    const settings = upgradeSettings(clone(backup.settings));
+    return { settings: { ...settings, onboarded: true }, recipes, added, updated, unchanged, tookSettings, presetsAdded: 0, labelFoodsAdded: 0 };
+  }
+  const s = current.settings;
+  const presetIds = new Set(s.presets.map((p) => p.id));
+  const newPresets = backup.settings.presets.filter((p) => !presetIds.has(p.id));
+  const labelIds = new Set(s.labelFoods.map((f) => f.id));
+  const newLabels = backup.settings.labelFoods.filter((f) => !labelIds.has(f.id));
+  const settings: Settings = {
+    ...s,
+    presets: [...s.presets, ...clone(newPresets)],
+    labelFoods: [...s.labelFoods, ...clone(newLabels)],
+  };
+  return { settings, recipes, added, updated, unchanged, tookSettings, presetsAdded: newPresets.length, labelFoodsAdded: newLabels.length };
 }

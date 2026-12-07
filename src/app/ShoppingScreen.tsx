@@ -15,6 +15,7 @@ import {
 import { imperial, weight } from "./format.ts";
 import { CookView, analyse, buyText, cookBlocks, cookText, nutritionBlocks, perPortionOf, prepared } from "./RecipeReport.tsx";
 import { packagePdf, sharePdf, type Block } from "./packagePdf.ts";
+import { isIOS } from "./platform.ts";
 import { useUserData } from "./store.tsx";
 import { BackLink, useEngine, type Engine } from "./ui.tsx";
 
@@ -70,11 +71,17 @@ interface Planned {
   stepNotes: string[];
   /** The targets this plan meets (the option's, when one was picked), for the checks in the package. */
   targets?: MacroPreset;
+  /** Your notes on the recipe, printed with it in the package. */
+  cookNotes?: string;
 }
 
 /** Each entry's recipe at its plan's amounts (preferences applied); the original if the plan can't be met. */
-export function plannedRecipes(selection: ShoppingSelection, recipes: { id: string; recipe: Recipe }[], settings: Settings, engine: Engine): Planned[] {
+export function plannedRecipes(selection: ShoppingSelection, recipes: { id: string; recipe: Recipe; cookNotes?: string }[], settings: Settings, engine: Engine): Planned[] {
   return selection.entries.flatMap((e): Planned[] => {
+    const notes = recipes.find((r) => r.id === e.recipeId)?.cookNotes;
+    return plannedOne(e).map((p) => (notes ? { ...p, cookNotes: notes } : p));
+  });
+  function plannedOne(e: ShoppingSelection["entries"][number]): Planned[] {
     const saved = recipes.find((r) => r.id === e.recipeId);
     if (!saved) return [];
     const base = prepared(saved.recipe, settings, engine.db).recipe;
@@ -100,7 +107,7 @@ export function plannedRecipes(selection: ShoppingSelection, recipes: { id: stri
     } catch {
       return [{ recipeId: saved.id, name: saved.recipe.name, planLabel: "Original amounts", containers: base.portions, recipe: base, note: "Couldn't scale this one, so the original amounts are used.", stepNotes: [] }];
     }
-  });
+  }
 }
 
 /** Just your extra items, as text. */
@@ -211,8 +218,8 @@ export function ShoppingScreen(): ReactElement {
   const done = toBuy.filter((i) => selection.checked.includes(i.key)).length;
   let last = "";
   return (
-    <>
-      <section className="section" data-testid="shopping-recipes">
+    <div className="shop-layout">
+      <section className="section shop-layout__side" data-testid="shopping-recipes">
         <h2 className="section__title">Prepping ({built.planned.length})</h2>
         <div className="card">
           {built.planned.map((p) => (
@@ -227,7 +234,7 @@ export function ShoppingScreen(): ReactElement {
         </div>
       </section>
 
-      <section className="section" data-testid="shopping-items">
+      <section className="section shop-layout__main" data-testid="shopping-items">
         <h2 className="section__title">To buy ({done} of {toBuy.length} ticked)</h2>
         <div className="card">
           {toBuy.map((item) => {
@@ -248,6 +255,7 @@ export function ShoppingScreen(): ReactElement {
         </div>
       </section>
 
+      <div className="shop-layout__side">
       <ExtrasSection shop={shop} />
 
       {pantry.length > 0 && (
@@ -266,11 +274,13 @@ export function ShoppingScreen(): ReactElement {
 
       <div className="actions actions--center">
         <button className="action" onClick={() => void shareText("Shopping list", listText(built.planned, built.items, selection)).then((r) => r === "copied" && alertCopied())}>Share list</button>
+        {!isIOS() && <button className="action" onClick={() => window.print()}>Print list</button>}
         {selection.checked.length > 0 && <button className="action" onClick={() => void shop.clearTicks()}>Untick all</button>}
         <button className="action action--danger" onClick={() => { if (window.confirm("Clear the shopping list? Your recipes stay saved.")) void shop.clearAll(); }}>Clear list</button>
       </div>
       <p className="footnote">Package sizes are typical U.S. sizes. Change them under Settings → Packages if your store's differ.</p>
-    </>
+      </div>
+    </div>
   );
 }
 
@@ -304,7 +314,10 @@ export function packageBlocks(built: Built): Block[] {
     out.push({ t: "group", text: "Check you have these" });
     for (const item of pantry) out.push({ t: "row", left: item.name, right: buyText(item), box: true });
   }
-  for (const { p, data, perMeal } of built.cooked) out.push({ t: "page" }, ...cookBlocks(data, perMeal, p.stepNotes));
+  for (const { p, data, perMeal } of built.cooked) {
+    out.push({ t: "page" }, ...cookBlocks(data, perMeal, p.stepNotes));
+    if (p.cookNotes) out.push({ t: "heading", text: "Notes" }, ...p.cookNotes.split(/\n+/).filter((l) => l.trim()).map((l): Block => ({ t: "note", text: l.trim() })));
+  }
   // Last: where the numbers come from, so anyone can check them.
   for (const { data } of built.cooked) out.push({ t: "page" }, ...nutritionBlocks(data));
   return out;
@@ -316,7 +329,7 @@ export function packageBlocks(built: Built): Block[] {
  * steps. Send it as one message, or print / save it as a PDF.
  */
 export function PackageScreen(): ReactElement {
-  const { settings, recipes } = useUserData();
+  const { settings, recipes, markMade } = useUserData();
   const { engine } = useEngine();
   const { selection } = useShopping();
   const built = useMemo(() => {
@@ -350,7 +363,7 @@ export function PackageScreen(): ReactElement {
       `Meal prep: ${built.planned.length} ${built.planned.length === 1 ? "recipe" : "recipes"}`,
       "",
       listText(built.planned, built.items, selection),
-      ...built.cooked.flatMap(({ p, data, perMeal }) => ["", "────────", "", cookText(data, perMeal, p.stepNotes)]),
+      ...built.cooked.flatMap(({ p, data, perMeal }) => ["", "────────", "", cookText(data, perMeal, p.stepNotes), ...(p.cookNotes ? ["", "Notes:", p.cookNotes] : [])]),
     ].join("\n");
   const toBuy = built.items.filter((i) => i.buy.kind !== "pantry");
   const pantry = built.items.filter((i) => i.buy.kind === "pantry");
@@ -360,11 +373,13 @@ export function PackageScreen(): ReactElement {
       <div className="no-print">
         <BackLink href="#/shopping">Shopping List</BackLink>
         <p className="lead">Everything needed to shop and cook: the shopping list, then each recipe with your amounts in the steps, each on its own page.</p>
-        <button className="primary-action" data-testid="package-pdf" disabled={!(pdf instanceof File)} onClick={() => { if (pdf instanceof File) void sharePdf(pdf); }}>
+        <button className="primary-action" data-testid="package-pdf" disabled={!(pdf instanceof File)} onClick={() => { if (pdf instanceof File) void sharePdf(pdf).then((r) => { if (r !== "cancelled") void markMade(built.planned.map((p) => p.recipeId)); }); }}>
           {pdf === null ? "Getting the PDF ready…" : pdf === "failed" ? "Couldn't make the PDF" : "Share or save as PDF"}
         </button>
         <p className="footnote footnote--tight">Opens the share sheet: send the PDF in Messages, Mail or WhatsApp, Save to Files, or Print it from there.</p>
-        <button className="link-button" data-testid="package-share" onClick={() => void shareText("Meal prep", text()).then((r) => r === "copied" && alertCopied())}>Or send it as a text message instead</button>
+        <button className="link-button" data-testid="package-share" onClick={() => void shareText("Meal prep", text()).then((r) => { if (r === "copied") alertCopied(); void markMade(built.planned.map((p) => p.recipeId)); })}>Or send it as a text message instead</button>
+        {!isIOS() && <button className="link-button" data-testid="package-print" onClick={() => { window.print(); void markMade(built.planned.map((p) => p.recipeId)); }}>Print it</button>}
+        <p className="footnote footnote--left">Sharing, saving or printing the package marks its recipes as made today.</p>
       </div>
 
       <section className="section package__part">
@@ -400,6 +415,9 @@ export function PackageScreen(): ReactElement {
         <section key={p.recipeId} className="section package__part package__recipe" data-testid="package-recipe">
           <h2 className="package__title">{p.name}</h2>
           <CookView data={data} perMeal={perMeal} notes={p.stepNotes} forPrint />
+          {p.cookNotes && (
+            <div className="card package__notes" data-testid="package-notes"><div className="empty"><p className="empty__note">Notes</p>{p.cookNotes.split(/\n+/).map((l, i) => <p key={i}>{l}</p>)}</div></div>
+          )}
         </section>
       ))}
     </div>

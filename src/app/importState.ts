@@ -49,3 +49,26 @@ export function takeDraft(): Recipe | null {
   put(DRAFT_KEY, null);
   return r;
 }
+
+// ---------- drag and drop (computer) ----------
+
+/** Something dropped on the window: a file, or text dragged from a web page. */
+export type Dropped = { kind: "file"; file: File } | { kind: "text"; text: string };
+
+let pendingDrop: Dropped | null = null;
+const dropListeners = new Set<() => void>();
+
+/** Called by the window's drop handler; the Import screen picks it up. */
+export function dropForImport(d: Dropped): void {
+  pendingDrop = d;
+  dropListeners.forEach((f) => f());
+}
+export function takeDrop(): Dropped | null {
+  const d = pendingDrop;
+  pendingDrop = null;
+  return d;
+}
+export function onDrop(f: () => void): () => void {
+  dropListeners.add(f);
+  return () => dropListeners.delete(f);
+}

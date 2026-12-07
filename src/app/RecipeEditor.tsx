@@ -263,7 +263,7 @@ export function RecipeEditorScreen({ id }: { id: string | null }): ReactElement 
       <button className="primary-action" disabled={problems.length > 0 || saving || editing !== null} onClick={() => void save()}>
         {saving ? "Saving…" : editing !== null ? "Finish the ingredient first" : "Save recipe"}
       </button>
-      <p className="footnote">Saved on this phone. A recipe that needs review can be saved and fixed later.</p>
+      <p className="footnote">Saved on this device. A recipe that needs review can be saved and fixed later.</p>
     </>
   );
 }
