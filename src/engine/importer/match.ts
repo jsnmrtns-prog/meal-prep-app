@@ -20,6 +20,12 @@ const NOT_WANTED = /\b(with added solution|babyfood|baby food|infant|imitation|d
 /** Names people use that USDA words differently. */
 const SYNONYMS: [RegExp, string][] = [
   [/\bground beef (\d{2})\s*\/\s*\d{1,2}\b/i, "beef ground $1% lean meat raw"],
+  [/\b(\d{2})\s*\/\s*\d{1,2}\s+(?:lean\s+)?(?:ground|mince|minced) beef\b/i, "beef ground $1% lean meat raw"],
+  [/\b(\d{2})\s*\/\s*\d{1,2}\s+(?:lean\s+)?(?:ground|mince|minced) turkey\b|\bground turkey,? (\d{2})\s*\/\s*\d{1,2}\b/i, "turkey ground $1$2% lean raw"],
+  [/\bcrushed tomato(?:es)?\b/i, "tomatoes crushed canned"],
+  // "Broth" or "stock" with no kind: chicken broth is offered first, and the line asks you to confirm (see parse.ts).
+  [/^(?:(?:low|reduced)[- ]sodium\s+)?(?:broth|stock)$/i, "soup chicken broth ready-to-serve"],
+  [/\bpoblanos?\b(?: peppers?)?/i, "peppers poblano raw"],
   [/\b(\d{2})%(?: lean)?(?: \w+)?(?: (?:ground|mince|minced))+(?:\/(?:ground|mince|minced))? beef\b/i, "beef ground $1% lean meat raw"],
   [/\b(\d{2})% (?:lean )?ground beef\b/i, "beef ground $1% lean meat raw"],
   [/\b(\d{2})% (?:lean )?ground turkey\b/i, "turkey ground $1% lean raw"],
@@ -143,7 +149,7 @@ const SYNONYMS: [RegExp, string][] = [
   [/\bpart[- ]skim ricotta\b/i, "cheese ricotta part skim milk"],
   [/\bpart[- ]skim mozzarella\b|\bmozzarella\b/i, "cheese mozzarella low moisture part-skim"],
   [/\blettuce\b/i, "lettuce iceberg raw"],
-  [/\b(?:canned (?:chopped |diced |crushed |whole |plum )?|crushed |diced )tomato(?:e?s)?\b(?! (?:sauce|paste|puree|purée|juice))/i, "tomatoes red ripe canned packed in tomato juice"],
+  [/\b(?:canned (?:chopped |diced |whole |plum )?|diced )(?<!crushed )tomato(?:e?s)?\b(?! (?:sauce|paste|puree|purée|juice))/i, "tomatoes red ripe canned packed in tomato juice"],
   [/\b(?:beef |chicken |vegetable )?(?:stock|bouillon) cubes?\b/i, "soup bouillon cubes and granules"],
   [/\bwalnuts?\b(?! (?:oil|butter|milk|flour|extract))/i, "nuts walnuts english"],
   [/\balmonds?\b(?! (?:oil|butter|milk|flour|extract))/i, "nuts almonds"],
@@ -276,6 +282,14 @@ export function suggestFoods(rawName: string, db: FoodDb, limit = 6, want?: Matc
     for (const f of db.search(q, 40)) {
       if (!f.usableForMacros) continue;
       let score = matchScore(f.description, qTerms) - qi * 4;
+      // A synonym names the record's own words ("tomatoes crushed canned"): a record with every one of them is the one meant,
+      // even words the plain search skips as preparation ("crushed").
+      if (qi < synonymCount) {
+        const d = f.description.toLowerCase();
+        if (q.toLowerCase().split(/\s+/).every((w) => d.includes(w.replace(/%$/, "")))) score += 6;
+      }
+      // Fish broth or stock only when the recipe says fish or seafood.
+      if (/\bfish\b/i.test(f.description) && /\b(?:broth|stock)\b/i.test(f.description) && !/\b(?:fish|seafood|dashi|shrimp|clam)\b/i.test(name)) score -= 30;
       // Unless the recipe's own name asks for exactly this record (center-cut bacon → USDA's restaurant bacon, the lean cooked slice).
       if (NOT_WANTED.test(f.description) && !(qi < synonymCount && NOT_WANTED.test(q))) score -= 40;
       // A soup or a condensed product is never what "black beans" means.
@@ -351,9 +365,23 @@ export interface QuantityChoice {
  * USDA sizes to choose from (you can always enter grams instead).
  */
 export function quantityFor(
-  p: Pick<ParsedIngredient, "amount" | "unit" | "sizeWord" | "packageSize" | "name"> & { prep?: string | null },
+  p: Pick<ParsedIngredient, "amount" | "unit" | "sizeWord" | "packageSize" | "name"> & { prep?: string | null; statedGrams?: number | null },
   food: Food | null,
 ): { quantity: Quantity | null; problem: string | null; options: QuantityChoice[]; /** A size or weight the app picked itself, to mention on the line. */ assumed?: string } {
+  // The recipe gives its own weight beside the count or cups ("1 can (420g)"): keep both, and the weight wins.
+  const stated = p.statedGrams ?? null;
+  if (stated && stated > 0 && p.amount !== null && p.amount > 0 && !p.packageSize && p.unit?.kind !== "mass") {
+    const base = quantityFor({ ...p, statedGrams: null }, food);
+    const gramsEach = stated / p.amount;
+    const q = base.quantity;
+    const noun = p.unit?.kind === "count" ? p.unit.noun : searchTerms(p.name.split(/\s*\/\s*/)[0]!).at(-1) ?? "item";
+    const quantity: Quantity =
+      q && q.kind === "count" ? { ...q, gramsEach }
+      : q && q.kind === "volume" ? { ...q, gramsEach }
+      : p.unit?.kind === "volume" ? { kind: "volume", amount: p.amount, unit: p.unit.unit, gramsEach }
+      : { kind: "count", amount: p.amount, portionLabel: noun, gramsEach };
+    return { quantity, problem: null, options: base.options };
+  }
   const none = (problem: string, options: QuantityChoice[] = []) => ({ quantity: null, problem, options });
   const g1 = (n: number) => Math.round(n * 10) / 10;
   if (p.amount === null) return none("Enter an amount.");
@@ -613,8 +641,22 @@ export function upgradeSavedLines(recipe: Recipe): Recipe {
  * weights only); everything else starts as "weight unchanged".
  */
 export function defaultCookFor(food: Food, state: MeasuredState): LineCook {
+  return defaultCookForDescription(food.description, state);
+}
+
+/** The USDA cooking yield for a food by its description (ground meat browns down; rice and pasta take up water). */
+export function defaultCookForDescription(description: string, state: MeasuredState): LineCook {
   if (state !== "dry" && state !== "raw") return { kind: "unchanged" };
-  const d = food.description.toLowerCase();
+  const d = description.toLowerCase();
+  // Ground meat loses water and fat as it browns. USDA's table has ground beef by fat level;
+  // ground turkey and chicken use the lean ground beef crumbles (the closest match, 69%).
+  const lean = /\b(\d{2})% lean\b/.exec(d)?.[1];
+  if (/^beef, ground\b.*\braw\b/.test(d)) {
+    const fat = lean ? 100 - Number(lean) : 20;
+    return { kind: "yield", yieldId: fat < 12 ? "cook-23565" : fat <= 22 ? "cook-23575" : "cook-13494", match: lean ? "exact" : "closest" };
+  }
+  if (/^(?:turkey|chicken), ground\b.*\braw\b/.test(d)) return { kind: "yield", yieldId: "cook-23565", match: "closest" };
+  if (/^pork, ground\b.*\braw\b/.test(d)) return { kind: "yield", yieldId: "cook-10975", match: "closest" };
   if (/^rice, white, long[- ]grain\b.*\braw\b/.test(d)) return { kind: "yield", yieldId: "hydrate-rice-white-long-grain", match: "exact" };
   if (/^rice, white\b.*\braw\b/.test(d)) return { kind: "yield", yieldId: "hydrate-rice-white-long-grain", match: "closest" };
   if (/^rice, brown, long[- ]grain\b.*\braw\b/.test(d)) return { kind: "yield", yieldId: "hydrate-rice-brown-long-grain", match: "exact" };

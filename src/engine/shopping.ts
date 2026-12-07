@@ -8,6 +8,8 @@
  *
  * Nutrition always uses the usable grams; the package you buy may be bigger.
  */
+import { defaultCookForDescription } from "./importer/match.ts";
+import { isDryGrain, onePotLiquids } from "./onepot.ts";
 import type { CalcResult } from "./calculate.ts";
 import type { FoodDb } from "./fooddb.ts";
 import type { PackageEntry } from "./packages.ts";
@@ -107,6 +109,7 @@ export function purchasePlanLine(line: IngredientLine, usableGrams: number, yiel
 /** Grams in one package or item, using the food's own USDA portions for counts and volumes. */
 export function quantityGrams(q: Quantity, line: IngredientLine, db: FoodDb): number {
   if (q.kind === "mass") return q.amount * ({ g: 1, kg: 1000, oz: 28.349523125, lb: 453.59237 } as const)[q.unit];
+  if (q.gramsEach !== undefined && q.gramsEach > 0) return q.amount * q.gramsEach;
   if (line.food.kind !== "usda") throw new Error(`"${line.name}": package size needs a weight`);
   const food = db.get(line.food.fdcId);
   if (q.kind === "count") {
@@ -203,11 +206,13 @@ export function buildShoppingList(
     const first = lines[0]!;
     const usableGrams = plans.reduce((s, p) => s + p.usableGrams, 0);
     const purchaseGrams = plans.reduce((s, p) => s + p.purchaseGrams, 0);
-    const pkg = packageFor(first, packages);
     const notes: string[] = [...(dryNotes.get(key) ?? [])];
     let buy: ShoppingItem["buy"];
     // Counted pieces of a food the nutrition counts cooked (bacon slices): buy the same number of slices.
     const counted = lines.every((l) => l.quantity.kind === "count") && new Set(lines.map((l) => (l.quantity as { portionLabel: string }).portionLabel)).size === 1;
+    // Garlic counted in cloves is bought by the clove; the head-of-garlic size is for minced garlic by the spoon.
+    const pkg0 = packageFor(first, packages);
+    const pkg = counted && pkg0?.key === "garlic-head" ? undefined : pkg0;
     const cookedFood = first.food.kind === "usda" && /\bcooked\b/i.test(db.get(first.food.fdcId).description);
     const label0 = counted ? (first.quantity as { portionLabel: string }).portionLabel : "";
     // Juice counted in fruit ("juice of ½ a lime"): buy whole fruit.
@@ -296,6 +301,10 @@ export interface Portioning {
   /** True when you weighed the finished batch; containers use that weight. */
   measured: boolean;
   assumptions: string[];
+  /** What goes on top of each container ("top each with cheese") or beside it ("salsa in a separate container"): portioned by amount, not by weight. */
+  addOns: { lineId: string; name: string; where: "top" | "side"; grams: number }[];
+  /** Per container, the main dish only (the batch less the add-ons), for "divide into containers, about X g each". */
+  perContainerMainGrams: number;
 }
 
 export function cookedLine(line: IngredientLine, rawGrams: number, yields: YieldDb): CookedLine {
@@ -321,13 +330,64 @@ export function cookedLine(line: IngredientLine, rawGrams: number, yields: Yield
   };
 }
 
+/** Lines the steps put on top of each container or in a separate container, not mixed into the batch. */
+export function addOnsOf(recipe: Recipe): { lineId: string; name: string; where: "top" | "side" }[] {
+  const out: { lineId: string; name: string; where: "top" | "side" }[] = [];
+  for (const l of recipe.lines) {
+    // Every distinctive word of the name ("sweet onion" isn't the "green onions" on top).
+    const words = (l.name.toLowerCase().match(/[a-z]+/g) ?? []).filter((w) => !/^(?:shredded|grated|chopped|sliced|diced|minced|fresh|reduced|fat|low|light|the|and|of|canned|dry|raw)$/.test(w) && w.length > 2);
+    const word = words.at(-1);
+    if (!word) continue;
+    const re = new RegExp(`\\b${word.replace(/(?:es|s)$/, "")}(?:e?s)?\\b`, "i");
+    const all = (t: string) => words.every((w) => new RegExp(`\\b${w.replace(/(?:es|s)$/, "")}`, "i").test(t));
+    for (const n of l.usedInSteps ?? []) {
+      const text = recipe.steps[n - 1]?.text ?? "";
+      for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+        const at = sentence.search(re);
+        if (at < 0 || !all(sentence)) continue;
+        if (/\b(?:separate|own|small)\s+(?:small\s+)?(?:container|bowl|cup|tub)s?\b|\bon the side\b/i.test(sentence)) out.push({ lineId: l.id, name: l.name, where: "side" });
+        else if (/\b(?:top|sprinkle|garnish|finish)\w*\s+(?:each|every|the containers?|them|it)?\s*(?:\w+\s+)?with\b/i.test(sentence.slice(0, at)) && /\b(?:each|containers?|portions?|servings?|bowls?)\b/i.test(sentence)) out.push({ lineId: l.id, name: l.name, where: "top" });
+        else continue;
+        break;
+      }
+      if (out.some((o) => o.lineId === l.id)) break;
+    }
+  }
+  return out;
+}
+
 export function portionRecipe(recipe: Recipe, calc: CalcResult, yields: YieldDb): Portioning {
-  const lines = recipe.lines.map((line, i) => cookedLine(line, calc.lines[i]!.grams, yields));
+  // A line saved without a cooking yield (older imports) gets the default for its food: ground meat browns down.
+  const lines = recipe.lines.map((line, i) => {
+    const cook = !line.cook || line.cook.kind === "unchanged" ? defaultCookForDescription(calc.lines[i]!.food.description, line.state) : line.cook;
+    return cookedLine(cook === line.cook ? line : { ...line, cook }, calc.lines[i]!.grams, yields);
+  });
+  // One-pot pasta takes its water from the broth and tomatoes it cooks in: that water is already
+  // counted in them, so it's taken off the liquids instead of being added twice.
+  const liquids = new Set(onePotLiquids(recipe));
+  if (liquids.size) {
+    const grown = recipe.lines.reduce((sum, l, i) => sum + (isDryGrain(l) ? Math.max(0, lines[i]!.cookedGrams - lines[i]!.rawGrams) : 0), 0);
+    const pool = lines.filter((l) => liquids.has(l.lineId)).reduce((sum, l) => sum + l.cookedGrams, 0);
+    if (grown > 0 && pool > 0) {
+      const keep = Math.max(0, pool - grown) / pool;
+      for (const l of lines) {
+        if (!liquids.has(l.lineId)) continue;
+        l.cookedGrams *= keep;
+        l.low *= keep;
+        l.high *= keep;
+        l.basis = "Cooked into the pasta or rice (its water comes from here, so it isn't counted twice)";
+      }
+    }
+  }
   const batchCookedGrams = lines.reduce((s, l) => s + l.cookedGrams, 0);
   const measured = recipe.measuredCookedBatchGrams !== undefined && recipe.measuredCookedBatchGrams > 0;
   const assumptions = lines.filter((l) => l.assumed && l.rawGrams > 0).map((l) => `${l.name}: ${l.basis.toLowerCase()}`);
   const batch = measured ? recipe.measuredCookedBatchGrams! : batchCookedGrams;
+  const addOns = addOnsOf(recipe).map((a) => ({ ...a, grams: lines.find((l) => l.lineId === a.lineId)?.cookedGrams ?? 0 }));
+  const addOnGrams = addOns.reduce((sum, a) => sum + a.grams, 0);
   return {
+    addOns,
+    perContainerMainGrams: Math.max(0, batch - addOnGrams) / recipe.portions,
     lines,
     batchCookedGrams,
     batchLow: lines.reduce((s, l) => s + l.low, 0),
@@ -366,9 +426,32 @@ export function combineRecipes(recipes: Recipe[]): Recipe {
  */
 export function specifiedName(name: string, description: string): string {
   const lean = /\b(\d{2})% lean\b/i.exec(description)?.[1];
+  // "93/7 ground beef" says it already; written the way the label does.
+  if (lean && /\b\d{2}\s*\/\s*\d{1,2}\b/.test(name)) return name.replace(/\b(\d{2})\s*\/\s*\d{1,2}\b\s*/, `${lean}% lean `).trim();
   if (lean && !/\d+\s*%/.test(name)) {
     if (/\b(?:extra[- ])?lean\b/i.test(name)) return name.replace(/\b(?:extra[- ])?lean\b/i, `${lean}% lean`);
     if (/\bground\b/i.test(name)) return `${lean}% lean ${name}`;
+  }
+  // A generic name gets the kind the numbers use, so the shopper buys the same thing.
+  const d = description.toLowerCase();
+  if (/^(?:shredded |grated |sliced )?cheese$/i.test(name.trim())) {
+    const kind = /^cheese, ([a-z ]+?)(?:,|$)/.exec(d)?.[1];
+    if (kind && !/\b(?:food|product|spread|processed)\b/.test(kind)) return name.trim().replace(/cheese$/i, `${kind} cheese`);
+  }
+  if (/^milk$/i.test(name.trim())) {
+    const kind = /\b(\d(?:\.\d+)?)% milkfat\b/.exec(d)?.[1];
+    if (/\bnonfat|fat free|skim\b/.test(d)) return "skim milk";
+    if (kind === "3.25" || /\bwhole\b/.test(d)) return "whole milk";
+    if (kind) return `${kind}% milk`;
+  }
+  if (/^(?:(?:low|reduced)[- ]sodium\s+)?(?:broth|stock)$/i.test(name.trim())) {
+    const kind = /\b(chicken|beef|vegetable|bone)\b/.exec(d)?.[1];
+    if (kind) return `${kind} ${name.trim()}`;
+  }
+  if (/^(?:cooking |vegetable )?oil$/i.test(name.trim())) {
+    if (/^oil, soybean\b/.test(d)) return "vegetable (soybean) oil";
+    const kind = /^oil, ([a-z]+)/.exec(d)?.[1];
+    if (kind) return `${kind} oil`;
   }
   return name;
 }

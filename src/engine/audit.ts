@@ -186,6 +186,7 @@ function describeQuantity(line: IngredientLine): string {
 function independentGrams(line: IngredientLine, db: FoodDb): number | null {
   const q = line.quantity;
   if (q.kind === "mass") return q.amount * (GRAMS_PER[q.unit] ?? Number.NaN);
+  if (q.gramsEach !== undefined && q.gramsEach > 0) return q.amount * q.gramsEach;
   if (line.food.kind === "builtin" && line.food.id === "water" && q.kind === "volume") return q.amount * (ML_PER[q.unit] ?? Number.NaN);
   if (line.food.kind !== "usda" || !db.has(line.food.fdcId)) return null;
   const portions = db.get(line.food.fdcId).portions;
@@ -367,9 +368,16 @@ const WORD_ALIASES: Record<string, string[]> = {
  * True when a step names the ingredient, another name for it ("mayo" for
  * mayonnaise), or the section it belongs to ("season with taco spice mix").
  */
+/** The seasoning: "pepper", "black pepper", "cracked black pepper", "freshly ground pepper". */
+export const BLACK_PEPPER = /^(?:(?:freshly\s+)?(?:cracked|ground)\s+)?(?:black\s+)?pepper(?:\s*,?\s*(?:to taste|ground))?$/i;
+
 export function stepMentionsLine(stepText: string, name: string, group?: string | null): boolean {
   const words = significantWords(name);
   const lower = ` ${stepText.toLowerCase().replace(/[^a-z0-9%]+/g, " ")} `;
+  // Black pepper is "pepper" or "black pepper", never "the peppers" or "bell/poblano pepper" (the vegetables).
+  if (BLACK_PEPPER.test(name.trim())) {
+    return /(?<!\b(?:bell|sweet|red|green|yellow|orange|poblano|jalape[nñ]o|chili|chile|chilli|hot|banana|cayenne|serrano|habanero|anaheim)\s+)\bpepper\b(?!s|\s+flakes|corns)/i.test(stepText);
+  }
   // A bell pepper isn't the "cracked pepper" or "salt and pepper" of the seasoning.
   if (/\b(?:bell|sweet)\s+peppers?\b|\b(?:red|green|yellow|orange)\s+(?:bell\s+)?peppers?\b/i.test(name)) {
     const hit = words.filter((w) => w !== "pepper" && w !== "peppers" && w !== "bell" && w !== "sweet").some((w) => mentions(stepText, w))
@@ -403,8 +411,16 @@ function consistencyAudit(recipe: Recipe, calc: CalcResult, db: FoodDb, plan: Pl
   const boughtGrams = (line: IngredientLine, grams: number) => (line ? asBought(line, grams, db, plan.yields).grams : grams);
 
   // a) Every ingredient is used in the instructions (or is optional).
-  recipe.lines.forEach((line) => {
+  recipe.lines.forEach((line, i) => {
     if (line.optional) return;
+    // Method: a real ingredient that no step names means the steps are incomplete (a step lost
+    // when the recipe was read, or never written). The app can place it, but can't know how it's cooked.
+    const isWater = line.food.kind === "builtin" && line.food.id === "water";
+    const material = !isWater && line.role !== "seasoning" && (["protein", "carb", "vegetable", "dairy", "sauce"].includes(line.role) || (calc.lines[i]?.grams ?? 0) >= 20);
+    if (material && line.stepsInferred && (line.usedInSteps ?? []).length > 0) {
+      fails.push(`Method: no step says what to do with "${line.name}". The steps may be missing one (check the original recipe) — add it before cooking.`);
+      return;
+    }
     const steps = line.usedInSteps ?? [];
     if (steps.length === 0) {
       fails.push(`"${line.name}" isn't linked to any instruction step.`);

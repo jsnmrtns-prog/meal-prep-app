@@ -16,6 +16,7 @@ export * from "./optimizer.ts";
 export * from "./cooking.ts";
 export * from "./summary.ts";
 export * from "./detail.ts";
+export * from "./onepot.ts";
 export * from "./sauce.ts";
 export * from "./userdata.ts";
 export * from "./importer/parse.ts";

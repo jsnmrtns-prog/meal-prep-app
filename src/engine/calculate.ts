@@ -91,6 +91,10 @@ export function resolveGrams(line: IngredientLine, db: FoodDb): GramsResolution 
   if (q.kind === "mass") {
     return { grams: massGrams(q.amount, q.unit), basis: `${q.amount} ${q.unit} (exact)` };
   }
+  if (q.gramsEach !== undefined && q.gramsEach > 0) {
+    const what = q.kind === "count" ? q.portionLabel.replace(/\s*\(.*$/, "") : q.unit;
+    return { grams: q.amount * q.gramsEach, basis: `${roundG(q.gramsEach)} g per ${what} (the recipe's own weight)` };
+  }
   if (line.food.kind !== "usda") {
     if (line.food.kind === "builtin" && line.food.id === "water" && q.kind === "volume") {
       // Water: 1 mL = 1 g.
@@ -122,6 +126,7 @@ const MASS: Record<string, number> = { g: 1, kg: 1000, oz: 28.349523125, lb: 453
 const VOLUME_ML: Record<string, number> = {
   ml: 1, l: 1000, tsp: 4.92892159375, tbsp: 14.78676478125, fl_oz: 29.5735295625, cup: 236.5882365,
 };
+const roundG = (g: number) => Math.round(g * 10) / 10;
 const massGrams = (amount: number, unit: string) => amount * (MASS[unit] ?? Number.NaN);
 const volumeMl = (amount: number, unit: string) => amount * (VOLUME_ML[unit] ?? Number.NaN);
 

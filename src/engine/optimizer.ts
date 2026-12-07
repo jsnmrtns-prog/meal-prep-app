@@ -22,6 +22,7 @@
  * Each lever keeps its ingredients in their original proportions, and each
  * lever stays within limits per meal (by default ½× to 2½× the original).
  */
+import { GRAIN, onePotLiquids } from "./onepot.ts";
 import { calculateRecipe, type CalcResult } from "./calculate.ts";
 import type { FoodDb } from "./fooddb.ts";
 import {
@@ -331,8 +332,12 @@ function prepare(recipe: Recipe, preset: MacroPreset, db: FoodDb): Prepared {
   const baseCalc = calculateRecipe(base, db);
   const levers = new Map<string, LineLever>();
   base.lines.forEach((l, i) => levers.set(l.id, leverFor(l, baseCalc.lines[i]!)));
+  // One-pot pasta or rice cooks in the dish's own liquid: the liquid moves with it, so the pasta
+  // still has enough to cook in (and isn't left soupy) when the carbs change.
+  for (const id of onePotLiquids(base)) if (levers.get(id) === "fixed" && [...levers.values()].includes("carb")) levers.set(id, "carb");
   return { base, baseCalc, original: recipe, originalCalc, levers };
 }
+
 
 function modelFrom(p: Prepared, isContinuous: (line: IngredientLine) => boolean, lockedCalc?: CalcResult): Model {
   const model: Model = { fixed: zero(), levers: { protein: zero(), carb: zero(), fat: zero() } };
@@ -576,6 +581,22 @@ function attempt(recipe: Recipe, preset: MacroPreset, db: FoodDb, bounds: Bounds
       stepNotes.push(`Divide into ${preset.meals} containers (the original recipe makes ${recipe.portions} servings).`);
     }
     for (const c of changes) if (c.swappedFrom) stepNotes.push(`Use ${c.name} wherever the steps say ${c.swappedFrom}.`);
+    // One-pot pasta: when the liquid per gram of pasta ends up lower than the recipe's, say how to judge doneness.
+    const liquids = onePotLiquids(p.base);
+    if (liquids.length) {
+      const ratio = (r: Recipe, c: CalcResult) => {
+        const g = (pred: (l: IngredientLine) => boolean) => r.lines.reduce((sum, l, i) => sum + (pred(l) ? c.lines[i]!.grams : 0), 0);
+        const grain = g((l) => GRAIN.test(l.name) && l.role === "carb" && l.state === "dry");
+        return grain > 0 ? g((l) => liquids.includes(l.id)) / grain : 0;
+      };
+      const before = ratio(p.original, p.originalCalc);
+      const after = ratio(final, calc);
+      if (before > 0 && after < before * 0.9) {
+        stepNotes.push("There's a little less liquid for the pasta than in the original recipe: if the pot looks dry before the pasta is tender, add water ¼ cup at a time (water adds no calories).");
+      } else if (before > 0 && after > before * 1.15) {
+        stepNotes.push("There's a little more liquid for the pasta than in the original recipe: if it's still soupy when the pasta is tender, simmer uncovered for a few minutes.");
+      }
+    }
     const floorHeld = !preset.carbs && eqs.some((e) => e.key === "carbs");
     const method = floorHeld ? `protein adjusted; carbs held at your ${preset.carbsMin} g minimum; fats adjusted to fit the calories` : cand.label;
     return { plan: { recipe: final, calc, preset, perMeal, targets, changes, bigChange, stepNotes, method } };

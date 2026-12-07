@@ -110,6 +110,12 @@ export function plannedRecipes(selection: ShoppingSelection, recipes: { id: stri
   }
 }
 
+/** What the recipes use (raw or dry), and how much to buy before trimming when that's more. */
+export function usesText(item: ShoppingItem): string {
+  const uses = `uses ${weight(item.usableGrams)}${/\b(?:rice|pasta|macaroni|noodles|oats|quinoa)\b/i.test(item.name) ? " dry" : ""}`;
+  return item.purchaseGrams > item.usableGrams * 1.02 ? `${uses} after trimming; buy about ${weight(item.purchaseGrams)} untrimmed` : uses;
+}
+
 /** Just your extra items, as text. */
 function extrasText(selection: ShoppingSelection): string {
   return ["Shopping list", "", "Extras", ...(selection.extras ?? []).map((x) => `☐ ${x.text}`)].join("\n");
@@ -303,12 +309,14 @@ export function packageBlocks(built: Built): Block[] {
   for (const item of built.items.filter((i) => i.buy.kind !== "pantry")) {
     if (item.category !== last) out.push({ t: "group", text: item.category });
     last = item.category;
-    out.push({ t: "row", left: item.name, right: buyText(item), box: true });
+    out.push({ t: "row", left: item.name, right: buyText(item), box: true, sub: usesText(item) });
   }
   if (built.extras?.length) {
     out.push({ t: "group", text: "Extras" });
-    for (const x of built.extras) out.push({ t: "row", left: x.text, box: true });
+    for (const x of built.extras) out.push({ t: "row", left: x.text, box: true, sub: /\d|\b(?:a|an|one|two|three|four|five|six|dozen|pack|box|bag|case)\b/i.test(x.text) ? undefined : "How many? (no amount given)" });
   }
+  const typical = built.items.filter((i) => (i.buy.kind === "package" || i.buy.kind === "each") && !i.buy.verified).map((i) => i.name);
+  if (typical.length) out.push({ t: "note", text: `Package sizes for ${typical.slice(0, 6).join(", ")}${typical.length > 6 ? " and others" : ""} are typical U.S. sizes, not checked against the store: buy enough for the weight shown under each item.` });
   const pantry = built.items.filter((i) => i.buy.kind === "pantry");
   if (pantry.length) {
     out.push({ t: "group", text: "Check you have these" });

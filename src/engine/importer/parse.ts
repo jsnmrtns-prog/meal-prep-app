@@ -14,6 +14,7 @@ export type ParsedUnit =
 
 export type FlagCode =
   | "no_amount"
+  | "which_kind"
   | "to_taste"
   | "range"
   | "unknown_unit"
@@ -60,6 +61,12 @@ export interface ParsedIngredient {
   optional: boolean;
   /** A stated package size, e.g. "1 (15 oz) can" → 15 oz each. */
   packageSize: { amount: number; unit: "g" | "kg" | "oz" | "lb" } | null;
+  /**
+   * The recipe's own weight for the whole amount, in grams, when it gives one beside a
+   * count or a spoon/cup measure: "1 can crushed tomatoes (420g)", "3 sweet potatoes (750g)".
+   * Kept with the count, and used instead of USDA's household sizes.
+   */
+  statedGrams?: number | null;
   flags: ImportFlag[];
 }
 
@@ -550,6 +557,21 @@ export function parseIngredientLine(rawLine: string, group: string | null = null
   }
   rest = rest.replace(/^of\s+/i, "");
 
+  // "1 can crushed tomatoes (420g)", "2 poblano peppers (250g) green peppers work too": the recipe's
+  // own weight for this amount. Kept with the count (or cup) and used for the nutrition.
+  let statedGrams: number | null = null;
+  const weighed = rest.match(new RegExp(`\\(\\s*(?:about\\s+|approx\\.?\\s+|~\\s*)?(${NUM})\\s*(g|grams?|kg|oz|ounces?|lbs?|pounds?)\\.?\\s*\\)`, "i"));
+  if (weighed && weighed.index! > 0 && amount !== null && amount > 0 && !packageSize) {
+    const u = UNIT_WORDS[weighed[2]!.toLowerCase()];
+    const n = parseNumber(weighed[1]!);
+    if (u && u.kind === "mass" && n !== null && n > 0) {
+      if (!unit || (unit as ParsedUnit).kind !== "mass") statedGrams = n * GRAMS[u.unit]!;
+      const before = rest.slice(0, weighed.index).trim();
+      const after = rest.slice(weighed.index! + weighed[0].length).trim().replace(/^[,;:–—-]\s*/, "");
+      rest = after ? `${before}, ${after}` : before;
+    }
+  }
+
   // Name and prep note: "chicken breast, diced" / "onion (diced)".
   let name = rest.trim();
   let prep: string | null = null;
@@ -577,6 +599,12 @@ export function parseIngredientLine(rawLine: string, group: string | null = null
   if (prep && /^(?:\d+(?:\.\d+)?%\s*(?:fat|milkfat|lean)?|fat[- ]free|non-?fat|low[- ]fat|reduced[- ]fat|skim|light|lite)$/i.test(prep.trim())) {
     name = `${prep.trim()} ${name}`;
     prep = null;
+  }
+  // "ground turkey, 93/7": the lean-to-fat ratio is part of the food.
+  const ratio = prep?.match(/^(\d{2})\s*\/\s*(\d{1,2})\b[,\s]*/);
+  if (ratio && Number(ratio[1]) + Number(ratio[2]) === 100 && /\b(?:ground|mince|minced|beef|turkey|chicken|pork)\b/i.test(name)) {
+    name = `${ratio[1]}/${ratio[2]} ${name}`;
+    prep = prep!.slice(ratio[0].length).trim() || null;
   }
   // "black beans (rinsed)": beans that are drained or rinsed come from a can.
   if (/\b(?:beans|chickpeas|garbanzos?)\b/i.test(name) && /\b(?:rinsed|drained)\b/i.test(prep ?? "") && !/\b(?:canned|dried|dry|cooked)\b/i.test(name)) name = `canned ${name}`;
@@ -707,8 +735,12 @@ export function parseIngredientLine(rawLine: string, group: string | null = null
     flags.push({ code: "unusual", severity: "fix", message: "Unusual amount: enter it in grams, tablespoons or cups." });
   }
   if (!name) flags.push({ code: "unknown_unit", severity: "fix", message: "Couldn't find the ingredient name." });
+  // "2 cups broth": chicken, beef or vegetable broth change the numbers and the flavor, so you pick.
+  if (/^(?:(?:low|reduced)[- ]sodium\s+)?(?:broth|stock)$/i.test(name)) {
+    flags.push({ code: "which_kind", severity: "fix", message: "Doesn't say which broth: pick chicken, beef or vegetable broth below." });
+  }
 
-  return { raw, group, amount, amountMax, unit: u, sizeWord, name, prep, optional, packageSize, flags };
+  return { raw, group, amount, amountMax, unit: u, sizeWord, name, prep, optional, packageSize, statedGrams, flags };
 }
 
 const fmt = (n: number) => `${Math.round(n * 1000) / 1000}`;
@@ -961,11 +993,32 @@ function suggestAmount(p: ParsedIngredient): ParsedIngredient {
 }
 
 /** Reads a whole recipe. `text` is whatever was pasted or extracted. */
+/**
+ * A browser's print header and footer, which land in the middle of the text when a web page is
+ * printed to PDF: "12/7/26, 9:41 AM Taco Mac – Meal Prep Manual", "https://site.com/taco-mac/ 1/2".
+ * They're taken out (with any bare "1/2" page counter) so a step that runs onto the next page
+ * stays one step.
+ */
+const PRINT_URL = /^(?:https?:\/\/|www\.)\S+(?:\s+\d{1,3}\s*\/\s*\d{1,3})?\s*$/i;
+const PRINT_DATE = /^\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?(?:\s+\S.*)?$/i;
+const PAGE_COUNTER = /^(?:page\s+)?\d{1,3}\s*(?:\/|of)\s*\d{1,3}$/i;
+export function withoutPrintChrome(lines: string[]): string[] {
+  const chrome = lines.some((l) => PRINT_URL.test(l.trim()) || PRINT_DATE.test(l.trim()));
+  if (!chrome) return lines;
+  return lines.filter((l, i) => {
+    const t = l.trim();
+    if (PRINT_URL.test(t) || PRINT_DATE.test(t)) return false;
+    // A lone "1/2" is a page counter here, unless the next line is the rest of an amount ("1/2" / "cup milk").
+    if (PAGE_COUNTER.test(t) && !/^(?:cups?|tsp|tbsp|teaspoons?|tablespoons?|oz|ounces?|lbs?|pounds?|g|grams?|can|cans)\b/i.test((lines[i + 1] ?? "").trim())) return false;
+    return true;
+  });
+}
+
 export function parseRecipeText(text: string): ParsedRecipe {
-  const lines = text
+  const lines = withoutPrintChrome(text
     .replace(/\r\n?/g, "\n")
     .replace(/\u00a0/g, " ")
-    .split("\n")
+    .split("\n"))
     .map(tidyLine);
 
   let title: string | null = null;
@@ -1314,8 +1367,10 @@ export function parseRecipeText(text: string): ParsedRecipe {
         continue;
       }
       if (m) numbered = true;
-      const startsNew = newStep || (!numbered && STEP_VERBS.has(body.split(/\s+/)[0]!.toLowerCase().replace(/[^a-zé-]/g, "")) && !/^(?:in|when|once|then|while|after|using)$/i.test(body.split(/\s+/)[0]!));
-      const continues = steps.length > 0 && !m && !startsNew && (/^[a-z]/.test(body) || ((stepOpen || numbered) && !bulleted(rawLine)));
+      // "…bring to a" / "boil. Stir in…": a step that stops mid-sentence (a page break) goes on, whatever the next word.
+      const midSentence = stepOpen && steps.length > 0 && /\b(?:a|an|the|to|and|or|of|with|in|into|for|until|then|is|are|on|at|over|from|your|each|about|until|plus)$/i.test(steps.at(-1)!);
+      const startsNew = !midSentence && (newStep || (!numbered && STEP_VERBS.has(body.split(/\s+/)[0]!.toLowerCase().replace(/[^a-zé-]/g, "")) && !/^(?:in|when|once|then|while|after|using)$/i.test(body.split(/\s+/)[0]!)));
+      const continues = steps.length > 0 && !m && !startsNew && (midSentence || /^[a-z]/.test(body) || ((stepOpen || numbered) && !bulleted(rawLine)));
       if (continues) {
         // "zero-" + "calorie" was one word split across lines.
         const prevStep = steps.at(-1)!;

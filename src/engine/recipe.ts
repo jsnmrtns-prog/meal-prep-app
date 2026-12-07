@@ -45,10 +45,16 @@ export type FoodRef =
 export type Quantity =
   /** Exact mass. */
   | { kind: "mass"; amount: number; unit: MassUnit }
-  /** Volume, converted with the food's own USDA portion weights. */
-  | { kind: "volume"; amount: number; unit: VolumeUnit; portionLabel?: string }
-  /** A count of a USDA portion, e.g. 2 × "large" or 1.5 × "clove". */
-  | { kind: "count"; amount: number; portionLabel: string };
+  /** Volume, converted with the food's own USDA portion weights (or the recipe's own weight, gramsEach). */
+  | { kind: "volume"; amount: number; unit: VolumeUnit; portionLabel?: string; gramsEach?: number }
+  /** A count of a USDA portion, e.g. 2 × "large" or 1.5 × "clove" (or of the recipe's own piece, gramsEach). */
+  | { kind: "count"; amount: number; portionLabel: string; gramsEach?: number };
+
+/**
+ * gramsEach: the recipe's own weight for one unit or piece ("1 can (420 g)", "3 sweet potatoes
+ * (750 g)" → 250 g each). When set it is the weight used, ahead of USDA's household portions;
+ * scaling changes the amount, never this weight.
+ */
 
 /** The state the quantity is measured in; must match the food record. */
 export type MeasuredState = "raw" | "dry" | "cooked" | "frozen" | "as_packaged";

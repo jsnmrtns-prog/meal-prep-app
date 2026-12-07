@@ -199,6 +199,7 @@ function checkQuantity(q: unknown, where: string, e: Errors): void {
   } else if (q.kind === "count") {
     if (!isStr(q.portionLabel)) e.push(`${where}: count needs a USDA portion`);
   } else e.push(`${where}: unknown amount type`);
+  if (q.gramsEach !== undefined && !(isNum(q.gramsEach) && q.gramsEach > 0)) e.push(`${where}: the recipe's own weight must be more than 0 g`);
 }
 
 function checkLabelFood(f: Record<string, unknown>, where: string, e: Errors): void {

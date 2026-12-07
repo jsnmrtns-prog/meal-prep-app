@@ -37,7 +37,8 @@ export function cleanText(text: string, has: (code: number) => boolean): string 
   let out = "";
   for (const ch of text) {
     if (has(ch.codePointAt(0)!)) { out += ch; continue; }
-    if (ch in SWAP) { out += SWAP[ch]; continue; }
+    // "2⅓" without the ⅓ glyph is "2 1/3", not "21/3".
+    if (ch in SWAP) { out += (/\d$/.test(out) && /^\d+\/\d+$/.test(SWAP[ch]!) ? " " : "") + SWAP[ch]; continue; }
     const plain = ch.normalize("NFKD").replace(/[̀-ͯ]/g, "");
     out += [...plain].every((c) => has(c.codePointAt(0)!)) ? plain : "";
   }

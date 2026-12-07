@@ -94,7 +94,12 @@ export function withoutIngredient(text: string, terms: string[], unless: string[
   const sorted = [...terms].sort((a, b) => b.length - a.length).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   if (sorted.length === 0) return text;
   const term = `(?:${sorted.join("|")})`;
-  const P = `(?:(?:the )?(?:whites?|greens?|tops?|bottoms?|white parts?|green parts?) of (?:the )?)?(?:(?:some|a little|a handful of|a pinch of|a sprinkle of|fresh(?:ly)?|finely|roughly|thinly|coarsely)\\s+)*(?:\\(optional\\)\\s*)?(?:chopped |minced |sliced |diced |torn |grated |fresh )?${term}(?:\\s*\\([^)]*\\))?`;
+  // An amount, "the", a part ("the whites of"), modifiers, the name, a part after it ("green onion tops"), a note in brackets.
+  const QTY = `(?:(?:\\d+(?:[./]\\d+)?|[½¼¾⅓⅔⅛])\\s*(?:tsp|teaspoons?|tbsp|tablespoons?|cups?|g|grams?)?\\.?\\s+)?`;
+  const PART = `(?:whites?|greens?|tops?|bottoms?|bulbs?|white parts?|green parts?)`;
+  const P = `${QTY}(?:(?:the|some)\\s+)?(?:(?:the )?${PART} of (?:the )?)?(?:(?:some|a little|a handful of|a pinch of|a sprinkle of|fresh(?:ly)?|finely|roughly|thinly|coarsely)\\s+)*(?:\\(optional\\)\\s*)?(?:chopped |minced |sliced |diced |torn |grated |fresh )?${term}(?:\\s+${PART})?(?:\\s*\\([^)]*\\))?`;
+  // "Slice the green onions, keeping the tops for garnish.": a sentence that prepares only this ingredient goes.
+  const prepOnly = new RegExp(`^\\W*(?:(?:first|then|next|also),?\\s+)?(?:wash|rinse|trim|slice|thinly slice|chop|finely chop|roughly chop|dice|mince|cut|prepare|separate)\\s+(?:(?:the|thinly|finely|roughly)\\s+)*${term}\\b(?!\\s*(?:,\\s*\\w+\\s*)*(?:and|&)\\s+(?:the\\s+)?\\w)`, "i");
   const has = new RegExp(`\\b${term}\\b`, "i");
   const blocked = (t: string) => unless.some((u) => t.toLowerCase().includes(u.toLowerCase()));
   const sentences = text.split(/(?<=[.!?])\s+/);
@@ -104,6 +109,7 @@ export function withoutIngredient(text: string, terms: string[], unless: string[
       out.push(sentence);
       continue;
     }
+    if (prepOnly.test(sentence)) continue;
     let s = sentence;
     let removed = false;
     const tryRemove = (re: RegExp, by: string | ((...m: string[]) => string)) => {
@@ -113,10 +119,12 @@ export function withoutIngredient(text: string, terms: string[], unless: string[
         removed = true;
       }
     };
+    // "…, and garnish with the green onion tops." / "Garnish with cilantro and serve."
+    tryRemove(new RegExp(`(?:,\\s*|\\s+)(?:and\\s+)?(?:garnish|sprinkle|top|finish)(?:\\s+(?:each|it|them|everything))?\\s+with\\s+${P}(?=\\s*[.!;]|$)`, "gi"), "");
     // ", chopped cilantro," / ", and cilantro." in a list
     tryRemove(new RegExp(`,\\s*(?:and\\s+)?${P}(?=\\s*(?:[,.;:)!]|$|\\s+and\\b))`, "gi"), "");
     // "onion powder, chives and chopped cilantro" → "onion powder and chives"
-    tryRemove(new RegExp(`,\\s*([^,]+?)\\s+(?:and|&)\\s+${P}\\b`, "gi"), " and $1");
+    tryRemove(new RegExp(`,\\s*(?!\\s|(?:then|and|add|stir|cook|mix|toss|top)\\b)([^,]{1,30}?)\\s+(?:and|&)\\s+${P}\\b`, "gi"), " and $1");
     // "arugula and cilantro"
     tryRemove(new RegExp(`\\s+(?:and|&)\\s+${P}\\b`, "gi"), "");
     // "cilantro, salt" / "cilantro and lime" (not "the green onions and sauté")

@@ -403,6 +403,19 @@ function initialRows(parsed: ParsedRecipe, engine: Engine): Row[] {
 /** Check notes that only describe how the text was tidied; not worth showing on a line that looks right. */
 const QUIET_FLAGS = new Set(["joined_line", "combined", "ocr_fix", "letter_unit", "split_line"]);
 
+/** Real ingredients (not seasonings or water) that no step names: a sign the steps were cut off or left out. */
+function unusedIngredients(rows: Row[], resolved: ReturnType<typeof resolveRow>[], steps: string[]): string[] {
+  const clean = steps.map((x) => x.trim()).filter(Boolean);
+  if (clean.length === 0) return [];
+  const links = linkSteps(rows.map((r) => ({ name: r.parsed.name, group: r.parsed.group })), clean);
+  return rows.flatMap((r, i) => {
+    const food = resolved[i]!.food;
+    if (r.choice === "out" || !food || r.parsed.optional || !links[i]!.inferred) return [];
+    const role = guessRole(food, r.parsed.name);
+    return role === "seasoning" || /^water\b/i.test(r.parsed.name) ? [] : [r.parsed.name];
+  });
+}
+
 /** The recipe a finished review makes (shared by the review screen and "Import all" for a cookbook). */
 function buildDraft(a: { parsed: ParsedRecipe; rows: Row[]; resolved: ReturnType<typeof resolveRow>[]; title: string; servings: number; steps: string[]; source: RecipeSource; id: string }): Recipe {
   const { parsed, rows, resolved, servings } = a;
@@ -449,6 +462,7 @@ function autoDraft(text: string, fallbackTitle: string, source: RecipeSource, en
   const resolved = rows.map((r) => resolveRow(r, engine));
   const done = rows.every((r, i) => (r.choice === "out" ? r.confirmed : r.confirmed && !!resolved[i]!.food && !!resolved[i]!.quantity));
   if (!done || rows.every((r) => r.choice === "out")) return null;
+  if (unusedIngredients(rows, resolved, parsed.steps).length > 0) return null;
   const title = (parsed.title ?? fallbackTitle).trim() || fallbackTitle;
   const draft = buildDraft({ parsed, rows, resolved, title, servings, steps: parsed.steps, source, id: id(title) });
   return recipeProblems(draft).length === 0 && draft.lines.length > 0 ? draft : null;
@@ -523,6 +537,7 @@ function Review({ parsed, source, engine }: { parsed: ParsedRecipe; source: Reci
   };
 
   const wide = useWide();
+  const unused = useMemo(() => unusedIngredients(rows, resolved, steps), [rows, steps, engine]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className={wide ? "review-layout" : undefined}>
     <div className="review-layout__main">
@@ -609,6 +624,12 @@ function Review({ parsed, source, engine }: { parsed: ParsedRecipe; source: Reci
         </details>
       )}
 
+      {unused.length > 0 && (
+        <div className="warning-box" data-testid="review-unused">
+          <p><strong>No step says what to do with {unused.join(", ")}.</strong></p>
+          <p>The steps may have been cut off when the recipe was read (a page break, say). Compare them with the original text and add what's missing under Instructions. Until then the recipe is marked “Needs review”.</p>
+        </div>
+      )}
       {blockers.length > 0 && <div className="warning-box" data-testid="review-blockers">{blockers.map((b) => <p key={b}>{b}</p>)}</div>}
       {saveError && <p className="warning">Couldn't save: {saveError}</p>}
       <button className="primary-action" disabled={blockers.length > 0 || saving} onClick={() => void finish()}>{saving ? "Saving…" : "Save recipe"}</button>
